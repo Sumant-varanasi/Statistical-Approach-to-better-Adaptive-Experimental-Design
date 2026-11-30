@@ -15,7 +15,11 @@ support them, plans several runs ahead, and respects product specs, and a commit
 physics, each trusted by how well it predicts runs it has not seen. v7 adds a neural network that
 predicts profit from the knobs alone as a fourth member of that committee, a reaction finder that
 works out from a GC log which reactions happen, and an advisor that uses it to check its own
-reaction network after every run and repair it when the GC readings disagree.
+reaction network after every run and repair it when the GC readings disagree. The **mechanism
+builder** (section 3.13) lets a chemist write any number of reactions with a rate law for each
+chosen from a list (Langmuir–Hinshelwood, Eley–Rideal, Mars–van Krevelen, …) and intermediate
+steps on the catalyst surface, rank them against a run log, see which step controls the rate, and
+get the run that would tell them apart.
 
 **Headline result** (simulated reactor, placeholder kinetics and prices, 10 campaigns of 25 runs):
 the advisor reaches 90 % of the best possible profit in a median of **9–10 runs**, against **21 or
@@ -62,6 +66,7 @@ python test_smart.py                   # 132 checks, ~8 min
 python test_discovery.py               # 81 checks, ~8 min
 python test_pareto.py                  # 58 checks, ~1 min
 python test_bo.py                      # 29 checks, ~5 min
+python test_mechanisms.py              # 50 checks, ~2 min
 ```
 
 ---
@@ -669,6 +674,44 @@ v7 and the reaction finder:
 
 ---
 
+### 3.13 The mechanism builder (`smart/mechanisms.py`)
+
+The reaction finder answers *which reactions*; the builder answers *how they happen on the
+catalyst*. Full explanation, with the workflow, where the physics is, the catalogue of
+mechanisms for this reactor, teaching neural networks a new reaction and why the networks are
+small: **`docs/mechanisms-physics-and-neural-networks.md`**.
+
+- **Write any mechanism**: as many reactions as needed, any species names (H2, CO, X, …), a rate
+  law for each from a list (power law, Langmuir–Hinshelwood, LH with H₂/O₂ splitting, Eley–Rideal,
+  Mars–van Krevelen, zero order, elementary surface step), reversible or not, optional formulas for
+  an element-balance check. Eight templates cover the usual cases.
+- **Intermediates**: gas-phase ones (A → X → C; the GC may or may not see X) and adsorbed ones
+  written with `*` sites (`A + * ⇌ A*`, `A* + H* → AH* + *`). For surface steps the coverages are
+  solved at every point of the bed (pseudo-steady state, pseudo-transient continuation), so no rate
+  law has to be derived by hand. Checked against the textbook: fast adsorption + slow surface
+  reaction written as steps gives the Langmuir–Hinshelwood rate law to 10⁻⁵ mol-%.
+- **Fit and rank** against a run log with the finder's yardstick (miss in units of the GC noise,
+  BIC). On `examples/mechanisms/consecutive_noisy.csv` the true mechanism (through a gas-phase
+  intermediate) ranks first at 0.76× the GC noise and the three wrong ones are rejected by BIC
+  differences of 6 000–23 000 (about 15 s). On `microkinetic_noisy.csv` the four elementary steps
+  fit at 0.71× and recover the equilibrium constants and the surface reaction's activation energy
+  within a few percent (about 90 s; fitted in two stages, the usual route into a microkinetic fit).
+- **What a kineticist asks** (`analyse`): apparent orders and activation energies, the **degree of
+  rate control** of every step (which step is the bottleneck, locally and for the outlet yield),
+  how close each reversible step is to equilibrium, the surface coverages and the most abundant
+  surface species.
+- **The next run** (`discriminating_run`): the set point where the best mechanisms disagree most,
+  counting the GC noise and each fit's uncertainty.
+- **Report**: ranking, rate laws, parameters with ranges, the analysis and the suggested run as
+  Markdown, from the page.
+
+**Neural networks for a new reaction** (`smart/pretrain.py`, `python mechanism_nn_study.py`):
+after 5 runs the fitted mechanism misses by 0.9× the GC noise, small networks from scratch by
+94×, one big network (3 × 64) by 112×; after 30 runs 0.1×, 35× and 62×. Pre-training the networks
+on simulations of the fitted mechanism cuts their miss 3–5× at 5–10 runs; adding a network
+correction to a mechanism with wrong rate laws cuts its miss by 20 % at 30 runs (and adds noise
+when the mechanism is right, which is why the advisor's committee weighs it by held-out evidence).
+
 ## 4. Using the advisor
 
 ### 4.1 The web interface (`reactor_ui.py`)
@@ -691,6 +734,7 @@ own machine (Python's own `http.server`; nothing is installed, nothing leaves th
 | **Advisor version** (in *Campaign*) | v7 (the default): v6 plus a neural network alone in the committee, and the reaction network checked after every run and repaired when the GC readings disagree (section 3.8; when a search runs, *Get advice* can take up to a minute longer); v6 (network taken as given) or v5. With v7, *What the model learned* shows a **Reaction network in use** box: the reactions, what was changed from the network you set up and why, in plain words, and the last check. |
 | **Optional: profit vs purity trade-off** (folded away under *What to run next*) | the curve of the best profit the model expects at each selectivity to C, with 90 % ranges, your best and last runs, and a table of points (most profitable, balanced, most selective). It changes nothing unless you press *Aim here* on a row, which sets that point's selectivity as the minimum in the product spec and asks for advice again (section 3.10). |
 | **Reaction finder** | which reactions do the GC readings support (section 3.9)? Data: one of 7 example files (each downloadable, with a line on what it is), an uploaded CSV, or the runs in the table. *Find the reactions* (automatic search, optionally starting from a network to repair; 1–3 minutes, progress shown, Stop button) or *Rank candidate networks* (text boxes; *Load the 4 example candidates* fills them in). Result: the best network and, for an example file, whether it matches the reactions the file was calculated from; every network compared (typical miss in units of the GC noise, BIC difference, evidence weight, verdict); fitted rate constants and activation energies with ranges; a parity chart; the search path; and *the next run that would tell the top two apart*, optionally within one step of the last run. Nothing here changes the campaign. |
+| **Mechanism builder** | your own mechanism (section 3.13): reaction rows with a mechanism type from a drop-down (*+ Add a reaction*, *+ Add an intermediate step* with `*` sites), optional formulas, *Check* (rate laws, species roles, element and site balance, warnings), *Predict the outlet* (with surface coverages); save versions to a list and *Fit and rank* them on an example file, an uploaded CSV with any `gc_<species>` columns, or the runs in the table (progress shown, Stop button). Per mechanism: *Analyse* (orders, activation energies, rate-controlling step, equilibrium, coverages), *Edit*; *Suggest the next run* (within the range of the runs or anywhere the rig can go); *Download a report*. Nothing here changes the campaign. |
 
 Light and dark themes, keyboard-navigable, works on a phone. The server keeps the fitted model
 between calls (a refit after one more run takes a few seconds), restores the advice when the page
@@ -762,6 +806,9 @@ Options: `--seeds 5` (quicker), `--workers N` (benchmark processes, default
 | `smart/advisor.py` | the advisor (`SmartAdvisor`: fit, plan, receding-horizon planner with specs and recover mode, the v4 greedy rule; v7: `revise=True`, the check and repair of the reaction network after every run, `_revise`, with its plain-word log `revisions`), the virtual reactor with inhibition, GC noise and catalyst ageing, profit and KPIs from a GC reading, the rules-of-thumb / plain-BO / random-walk / neural-network-alone (`NNOnlyPolicy`) policies, campaigns, true optima for scoring (`smart/optima.json`) |
 | `smart/committee.py` | v6: the committee correction (no correction / GP / neural-network ensemble), stacking weights from held-out prediction, mixture mean and spread including the members' disagreement; all networks of all folds trained in one vectorised L-BFGS (`BatchMLP`). v7: the fourth member `direct` (`ProfitEnsemble`, a neural-network ensemble on the knobs alone), `correction="hybrid"`, any subset of members (`members=`) for the ablations |
 | `smart/discovery.py` | v7: the reaction finder. Reactions as text (with plain-word errors), any network as a fixed-bed reactor model, fit and BIC ranking (`fit_network`, `rank_candidates`), the reaction library enumerated from the atom balance with a placeholder species table (`reaction_library`), the automatic search (`discover`), one step of it for the advisor's repair (`one_step_revision`), the misfit check (`misfit`), the run that tells two networks apart (`discriminating_run`), reading and writing run logs |
+| `smart/mechanisms.py` | the mechanism builder: reactions with a rate-law type each (`MECHANISMS`), free species names, gas-phase and adsorbed intermediates, element and site balances, the bed with surface coverages solved at every point (`Mechanism.simulate`, `coverages`), two-stage fit and BIC ranking (`fit`, `rank`), rate analysis (`analyse`), the discriminating run (`discriminating_run`), templates (`TEMPLATES`) |
+| `smart/pretrain.py` | pre-training small networks on simulations of a mechanism (from its priors or from a fit) and fine-tuning them on real runs (`synthetic_runs`, `WarmStartNet`) |
+| `make_mechanism_example.py`, `mechanism_nn_study.py` | the builder's example logs and candidate mechanisms (`examples/mechanisms/`); the study of how to teach networks a new reaction (`results/mechanism_nn_study.csv`) |
 | `smart/pareto.py` | v7: the optional profit vs selectivity trade-off curve (`tradeoff`), "aim here" as a spec (`spec_for_point`), and the true curve of the virtual reactor for scoring (`true_tradeoff`, cached in `smart/pareto_true.json`) |
 | `smart/benchmark.py` | resumable multi-seed benchmark over the scenarios `simple`, `complex`, `complex_deact`, one `.npz` per campaign in `results/smart_bench/<scenario>/`; methods include `smart_v6` and `smart_v6_missing_E`, and the v7 study (`V7_STUDY`, 18 methods, section 3.8); files made by an earlier definition of a method are recognised as stale and never reused |
 | `compare_v6.py` | paired v6-vs-v5 comparison on the benchmark cache: table, Wilcoxon test, committee weights, `figures/smart_6_v6_vs_v5.png` |
@@ -1139,7 +1186,9 @@ profit objective and 20 seeds.
 | `discover_reactions.py` | v7 | the reaction finder on the command line |
 | `make_discovery_example.py`, `examples/discovery/` | v7 | builds the 7 example data files, the 4 candidate networks, `WORKED_EXAMPLE.md` and `finder_results.json` |
 | `make_finder_showcase.py`, `finder_showcase_sheet.py`, `examples/discovery/showcase/` | v7 | the showcase: 8 theoretical cases, what the finder returned (good or bad), the data sheet `finder_showcase.xlsx` |
-| `reactor_ui.py`, `ui/` (`index.html`, `app.css`, `app.js`) | v4, v7 | the web interface (v7: reaction finder, v7 advisor, trade-off panel) |
+| `smart/mechanisms.py`, `smart/pretrain.py`, `make_mechanism_example.py`, `examples/mechanisms/`, `mechanism_nn_study.py`, `test_mechanisms.py` | v7+ | the mechanism builder, network pre-training, example logs and candidates, the network study, 50 checks |
+| `docs/mechanisms-physics-and-neural-networks.md` | docs | the workflow, where the physics is, the mechanisms for this reactor, neural networks for new reactions, small vs big networks, a 10-minute demo |
+| `reactor_ui.py`, `ui/` (`index.html`, `app.css`, `app.js`) | v4, v7 | the web interface (v7: reaction finder, v7 advisor, trade-off panel, mechanism builder) |
 | `reactor_advisor.py` | v3/v4, v7 | the command-line advisor (`--advisor v7`) |
 | `khare_demo.py` | v3/v4 | the 4-part demo for the supervisors |
 | `test_smart.py`, `test_reactor_ui.py` | v3–v7 | 132 + 56 checks |
@@ -1161,6 +1210,7 @@ profit objective and 20 seeds.
 | `python test_reactor_ui.py` | 56 | ~5 min | the web server's campaign logic: validation messages, °C/K, GC in %, cold runs, export/import round trip, settings all-or-nothing, fixed knobs and step limits honoured, virtual reactor uses the table's catalyst mass, one fit at a time, a change during a fit discards it, the advisor version is validated and v6 explains its committee weights; v7: the network box (shown only for v7; the given network kept when it explains the data); the trade-off curve (changes nothing by itself; *Aim here* sets the minimum selectivity and asks for advice again); the reaction finder (7 example files and 4 candidates, downloads, ranks the true network first on the 8-run campaign and says it matches the answer file, rate constants and parity chart, the next run within one step, a running search stopped at once) |
 | `python test_discovery.py` | 81 | ~8 min | reactions as text and plain-word errors; atom balance and the species table; the library (12 balanced reactions, no duplicates); the fast integrator within 2·10⁻³ of LSODA; zero-order rates; the example files re-calculated from their reactions, from rate laws written out by hand, and the hand calculation of `WORKED_EXAMPLE.md`; reading run logs; ranking truth > close > similar > far on the complex files and fitted constants close to the truth; ties reported as undecided; the discriminating run (inside the box, within one step); the misfit check and its one-bad-run test; one-step repair; the automatic search on the mystery file, from each wrong candidate, on the short campaign and on the zero-order file; the time limit; the command line. `--quick` skips the searches; `--thorough` adds one hard search |
 | `python test_pareto.py` | 58 | ~1 min | the non-dominated filter; on a fitted advisor: the curve takes under 10 s and leaves the advisor unchanged, is sorted and non-dominated, stays inside the box with enough flow, has its markers (no balanced point on a straight curve), agrees with the advisor's own plan, and no other setting beats it by more than 5 % of its top profit; safety ranges and fixed knobs; the no-profit and no-trade-off cases; `spec_for_point`; the true curve and the comparison with it; v6 and the simple reactor |
+| `python test_mechanisms.py` | 50 | ~2 min | reading reactions and plain-word errors, templates round-trip; element balance from formulas, site balance; elements conserved through the bed (gas, surface and redox mechanisms), coverages add to one; limits: weak adsorption LH = power law, elementary steps with fast adsorption = the LH rate law; degree of rate control adds to one and finds the slow step, adsorption quasi-equilibrated; the page's server calls; ranking on the consecutive example (truth first, within the noise, wrong ones rejected, Ea recovered), the next run inside the range of the runs |
 | `python test_bo.py` | 29 | ~5 min | likelihood gradients, match with scikit-learn, ARD, posterior sampling, every v2 strategy runs, GP + EI converges on a toy problem |
 
 v5, v6 and the old baselines are bit-identical to the committed v6 code (377 of 377 saved arrays
@@ -1187,9 +1237,10 @@ Where the plan presented at the mid-term (17 October 2026) stands, and what come
    thermodynamics in place of the placeholders.
 2. **Your own chemistry** (largely done in v7). The reaction finder ranks networks typed on the
    page and proposes the run that tells the top two apart (section 3.9), and the v7 advisor repairs
-   its network during a campaign (section 3.8). Still open: starting a campaign on the page from a
-   typed network rather than a built-in one, and a step that removes a reaction that does no harm
-   (pruning), which the repair lacks.
+   its network during a campaign (section 3.8). The mechanism builder (section 3.13) adds rate-law
+   types, any species and intermediate steps on the surface. Still open: starting a campaign on the
+   page from a typed network or a builder mechanism rather than a built-in one, and a step that
+   removes a reaction that does no harm (pruning), which the repair lacks.
 3. **Blind test against a chemist** (open). Same reactor, same run budget, judged blind on profit
    and runs used: the fair version of the rules-of-thumb comparison.
 4. **Profit vs selectivity** (done in v7 as an optional panel, section 3.10). Still open: handing
