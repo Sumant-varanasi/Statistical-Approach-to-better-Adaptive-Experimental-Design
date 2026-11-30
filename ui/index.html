@@ -6,7 +6,7 @@
 <title>Reactor Advisor</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="app.css?v=7e">
+<link rel="stylesheet" href="app.css?v=8a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c8521f'/%3E%3Cpath d='M10 7h12v4h-2v9a4 4 0 0 1-8 0V11h-2z' fill='white'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -18,7 +18,7 @@
     <span id="chem-badge" class="badge">complex</span>
   </div>
   <nav class="jump" aria-label="Sections">
-    <a href="#advice">Advice</a><a href="#runs">Runs</a><a href="#learned">Chemistry</a><a href="#explore">Explore</a><a href="#finder">Reaction finder</a>
+    <a href="#advice">Advice</a><a href="#runs">Runs</a><a href="#learned">Chemistry</a><a href="#explore">Explore</a><a href="#finder">Reaction finder</a><a href="#builder">Mechanism builder</a>
   </nav>
   <div class="top-right">
     <span id="status" class="status" role="status" aria-live="polite">no runs yet</span>
@@ -338,6 +338,111 @@
     </div>
   </section>
 
+
+  <!-- ---------------------------------------------------------- mechanism builder -->
+  <section id="builder" class="card" aria-labelledby="builder-h">
+    <div class="card-head"><h2 id="builder-h">Mechanism builder</h2><span class="badge">new</span></div>
+    <p class="hint">Write your own reaction mechanism: as many reactions as you need, a rate law for each picked from the list, any species names (H2, X, CO …), and intermediate steps on the catalyst surface (write a free site as <span class="mono">*</span> and an adsorbed species as <span class="mono">A*</span>). Check it, see what it predicts at a set point, then save several versions and let a run log decide between them. Judged the same way as the reaction finder: misses in units of the GC noise and BIC. Nothing here changes the campaign.</p>
+
+    <div class="finder-steps">
+      <div class="fstep">
+        <h3><span class="num">1</span> The reactions</h3>
+        <div class="actions">
+          <label class="inline">Start from <select id="b-template"><option value="">a template…</option></select></label>
+          <span class="hint" id="b-template-text"></span>
+        </div>
+        <div class="table-wrap"><table class="runs-table b-rows" id="b-rows">
+          <thead><tr><th class="first">#</th><th class="first">Reacts</th><th class="first"></th><th class="first">Makes</th><th class="first">Mechanism (rate law)</th><th class="first">Options</th><th></th></tr></thead>
+          <tbody></tbody></table></div>
+        <label class="b-formulas">Formulas <span class="hint">(optional: checks that every reaction balances; an adsorbed A* uses the formula of A)</span>
+          <input type="text" id="b-formulas" placeholder="A=C2H4, H2=H2, C=C2H6, H=H" spellcheck="false"></label>
+        <div class="actions">
+          <button type="button" class="btn" id="b-add">+ Add a reaction</button>
+          <button type="button" class="btn" id="b-add-step" title="An elementary step on the catalyst surface, with * sites and adsorbed intermediates">+ Add an intermediate step</button>
+          <button type="button" class="btn ghost" id="b-clear">Clear</button>
+          <button type="button" class="btn primary" id="b-check">Check the mechanism</button>
+          <span class="msg" id="b-msg" role="status"></span>
+        </div>
+        <details class="fold"><summary>What each mechanism type means</summary><div id="b-types" class="b-types"></div></details>
+      </div>
+
+      <div class="fstep" id="b-checked" hidden>
+        <h3><span class="num">2</span> What it means</h3>
+        <div class="grid3">
+          <label>Fed by MFC A <select id="b-feedA"></select></label>
+          <label>Fed by MFC B <select id="b-feedB"></select></label>
+          <label>Wanted product <select id="b-product"></select></label>
+        </div>
+        <div class="table-wrap"><table class="runs-table" id="b-species"><thead></thead><tbody></tbody></table></div>
+        <ol class="b-laws" id="b-laws"></ol>
+        <ul class="notes" id="b-warn"></ul>
+        <div class="sub">
+          <h3>What it predicts at one set point <span class="hint">(starting-guess kinetics until it is fitted)</span></h3>
+          <div class="grid5" id="b-knobs"></div>
+          <div class="actions"><button type="button" class="btn" id="b-preview">Predict the outlet</button><span class="msg" id="b-prev-msg"></span></div>
+          <div id="b-prev-body"></div>
+        </div>
+        <div class="actions">
+          <label class="inline">Name <input type="text" id="b-name" value="my mechanism" aria-label="name of this mechanism"></label>
+          <button type="button" class="btn primary" id="b-save">Save to the comparison list</button>
+        </div>
+      </div>
+
+      <div class="fstep">
+        <h3><span class="num">3</span> Compare against a run log</h3>
+        <div id="b-saved" class="b-saved"></div>
+        <div class="seg b-src" role="group" aria-label="Where the data come from">
+          <button type="button" class="btn seg-btn active" data-bsrc="example">An example file</button>
+          <button type="button" class="btn seg-btn" data-bsrc="upload">Upload a CSV</button>
+          <button type="button" class="btn seg-btn" data-bsrc="runs">The runs in the table</button>
+        </div>
+        <div id="b-src-example"><label>Example <select id="b-example"></select></label><p class="hint" id="b-example-text"></p>
+          <div class="actions"><button type="button" class="btn" id="b-load-ex">Load its candidate mechanisms into the list</button><a id="b-example-dl" href="#" download>Download the file</a></div></div>
+        <div id="b-src-upload" hidden><label class="btn file"><input type="file" id="b-file" accept=".csv,text/csv">Choose a CSV file</label>
+          <p class="hint" id="b-file-name">Columns: pressure_bar, flow_A_mL_min, flow_B_mL_min, flow_I_mL_min, temperature_C, catalyst_g, then one gc_&lt;species&gt; column per gas your GC sees (any names, e.g. gc_H2, gc_X) and gc_I.</p></div>
+        <div id="b-src-runs" hidden><p class="hint">Uses the runs in the table above (species A–E).</p></div>
+        <div class="actions"><button type="button" class="btn primary" id="b-rank">Fit and rank the list</button><span class="msg" id="b-rank-msg" role="status"></span></div>
+      </div>
+    </div>
+
+    <div id="b-progress" class="f-progress" hidden>
+      <div class="f-prog-head"><div class="spinner small" aria-hidden="true"></div><span id="b-prog-title" class="mono"></span><button type="button" class="btn ghost danger" id="b-stop">Stop</button></div>
+      <ol class="f-log mono" id="b-log"></ol>
+    </div>
+    <div id="b-result" hidden>
+      <h3>Every mechanism compared</h3>
+      <div class="table-wrap"><table class="runs-table f-table" id="b-table"><thead></thead><tbody></tbody></table></div>
+      <p class="hint">Typical miss in units of the GC noise (a right mechanism misses by about 0.5–1). BIC difference below 6: the data cannot tell the two apart; above 10: very strong evidence against.</p>
+      <div class="charts2">
+        <div class="fig"><h3>Fitted parameters of the best mechanism</h3>
+          <div class="table-wrap"><table class="runs-table f-table" id="b-params"><thead></thead><tbody></tbody></table></div>
+          <p class="hint">Ranges: ± one standard deviation from the curvature of the fit. A very wide range means the data do not pin that number down (it stays near its starting guess).</p></div>
+        <figure class="fig"><figcaption>Every GC number vs what the best mechanism predicts</figcaption><div id="chart-b-parity" class="chart"></div></figure>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="b-report">Download a report (Markdown)</button>
+      </div>
+
+      <div class="sub" id="b-next">
+        <h3>Which run would tell them apart?</h3>
+        <p class="hint">Picks the set point where the best-supported mechanisms disagree most, counting the GC noise and the uncertainty of every fit. Run it, add it to the log, rank again.</p>
+        <div class="actions">
+          <button type="button" class="btn primary" id="b-next-in">Suggest the next run (within the range of my runs)</button>
+          <button type="button" class="btn" id="b-next-wide">… anywhere the rig can go</button>
+          <span class="msg" id="b-next-msg" role="status"></span>
+        </div>
+        <div id="b-next-body"></div>
+      </div>
+
+      <div class="sub" id="b-analysis" hidden>
+        <h3 id="b-an-title">What the mechanism says at a set point</h3>
+        <div class="grid5" id="b-a-knobs"></div>
+        <div class="actions"><button type="button" class="btn primary" id="b-an-go">Analyse</button><span class="msg" id="b-an-msg" role="status"></span></div>
+        <div id="b-an-body"></div>
+      </div>
+    </div>
+  </section>
+
   <footer class="foot">
     <p>Suggestions only: check every run against your plant's safety limits before running it. Kinetics and prices are placeholders until agreed. Runs on your own machine; nothing leaves it.</p>
   </footer>
@@ -347,6 +452,6 @@
 <div id="tip" class="tip" role="tooltip" hidden></div>
 <div id="overlay" class="overlay" hidden aria-hidden="true"><div class="spinner" aria-hidden="true"></div><p id="overlay-text">Thinking…</p></div>
 
-<script src="app.js?v=7e"></script>
+<script src="app.js?v=8a"></script>
 </body>
 </html>

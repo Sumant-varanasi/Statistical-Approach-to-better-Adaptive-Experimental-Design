@@ -460,9 +460,9 @@ function drawLandscape() {
     el("span", { class: "dash", style: "--lc:var(--accent)" }, `value at ${refName}`),
     el("span", { style: "--lc:var(--accent);opacity:.5" }, "reachable from the last run in one step")));
 }
-document.querySelectorAll(".seg-btn").forEach((b) => b.addEventListener("click", async () => {
+document.querySelectorAll(".seg-btn[data-ref]").forEach((b) => b.addEventListener("click", async () => {
   lsRef = b.dataset.ref;
-  document.querySelectorAll(".seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+  document.querySelectorAll(".seg-btn[data-ref]").forEach((x) => x.classList.toggle("active", x === b));
   if (!A) return;
   try {
     busy(true, "Recomputing the what-if charts…");
@@ -774,4 +774,303 @@ function renderAll() {
     renderAll();
   } catch (e) { $("status").textContent = "cannot reach the server: " + e.message; }
   finderInit();
+  builderInit();
 })();
+
+// ------------------------------------------------------------------ mechanism builder (smart/mechanisms.py)
+const B = { lib: null, rows: [], feedA: "", feedB: "", product: "", unmeasured: [], formulas: "", saved: [], src: "example", upload: null, poll: null, job: null, checked: null, result: null, analysis: null, next: null };
+const B_OPTS = {   // which option fields each mechanism type shows
+  power_law: ["orders", "dH", "dS"], lh: ["adsorb", "sites", "dH", "dS"], lh_dissociative: ["dissociative", "adsorb", "sites"],
+  eley_rideal: ["adsorb", "dH", "dS"], mvk: ["n_ox"], zero_order: [], elementary: ["dH", "dS"],
+};
+const B_OPT_LABEL = { orders: "orders (A=1, B=0)", adsorb: "gases on the sites", sites: "sites m", dissociative: "gas that splits", n_ox: "order in oxidant", dH: "ΔH J/mol (fix K)", dS: "ΔS J/mol/K" };
+const B_OPT_HINT = { orders: "default: coefficients", adsorb: "default: all", sites: "auto", dissociative: "2nd reactant", n_ox: "0.5", dH: "blank: fitted", dS: "blank: fitted" };
+function bBlank(type = "power_law") { return { lhs: "", arrow: "->", rhs: "", type, orders: "", adsorb: "", sites: "", dissociative: "", n_ox: "", dH: "", dS: "" }; }
+function bRow(r, i) {
+  const tr = el("tr", { class: r.type === "elementary" ? "b-step" : "" });
+  const inp = (key, ph, w) => el("input", { type: "text", value: r[key] ?? "", placeholder: ph, spellcheck: "false", "aria-label": `${key} of reaction ${i + 1}`,
+    oninput: (ev) => { B.rows[i][key] = ev.target.value; bDirty(); }, ...(w ? { style: `width:${w}` } : {}) });
+  const arrow = el("select", { "aria-label": `direction of reaction ${i + 1}`, onchange: (ev) => { B.rows[i].arrow = ev.target.value; bDirty(); } },
+    el("option", { value: "->", title: "one way" }, "→"), el("option", { value: "<=>", title: "both ways (reversible)" }, "⇌"));
+  arrow.title = "→ one way, ⇌ both ways";
+  arrow.value = r.arrow;
+  const type = el("select", { "aria-label": `mechanism of reaction ${i + 1}`, onchange: (ev) => { B.rows[i].type = ev.target.value; bRender(); bDirty(); } },
+    ...B.lib.types.map((t) => el("option", { value: t.key, title: t.formula }, t.label)));
+  type.value = r.type;
+  const t = B.lib.types.find((x) => x.key === r.type);
+  const opts = el("div", { class: "b-opts" });
+  for (const k of B_OPTS[r.type] || []) {
+    if ((k === "dH" || k === "dS") && r.arrow !== "<=>") continue;
+    opts.append(el("label", {}, B_OPT_LABEL[k], el("input", { type: "text", value: r[k] ?? "", placeholder: B_OPT_HINT[k], spellcheck: "false",
+      oninput: (ev) => { B.rows[i][k] = ev.target.value; bDirty(); } })));
+  }
+  if (!opts.children.length) opts.append(el("span", { class: "hint" }, "no options"));
+  tr.append(el("td", { class: "first b-idx" }, String(i + 1)),
+    el("td", { class: "first" }, inp("lhs", r.type === "elementary" ? "A + *" : "A + B")),
+    el("td", { class: "first b-arrow" }, arrow),
+    el("td", { class: "first" }, inp("rhs", r.type === "elementary" ? "A*" : "C")),
+    el("td", { class: "first" }, type, el("div", { class: "src mono", title: t ? t.when : "" }, t ? t.formula : "")),
+    el("td", { class: "first" }, opts),
+    el("td", {}, el("button", { type: "button", class: "row-btn", title: "move up", "aria-label": `move reaction ${i + 1} up`, onclick: () => { if (i > 0) { [B.rows[i - 1], B.rows[i]] = [B.rows[i], B.rows[i - 1]]; bRender(); bDirty(); } } }, "↑"),
+      el("button", { type: "button", class: "row-btn", title: "remove", "aria-label": `remove reaction ${i + 1}`, onclick: () => { B.rows.splice(i, 1); bRender(); bDirty(); } }, "✕")));
+  return tr;
+}
+function bRender() {
+  const tb = $("b-rows").querySelector("tbody"); tb.innerHTML = "";
+  B.rows.forEach((r, i) => tb.append(bRow(r, i)));
+  if (!B.rows.length) tb.append(el("tr", {}, el("td", { class: "first hint", colspan: "7" }, "No reactions yet: add one, or start from a template.")));
+}
+function bDirty() { $("b-checked").hidden = true; B.checked = null; setMsg("b-msg", ""); }
+function bMech(name) {
+  return { name: name || $("b-name").value || "my mechanism", reactions: B.rows, feed_A: B.feedA, feed_B: B.feedB, product: B.product, unmeasured: B.unmeasured, formulas: B.formulas };
+}
+function bLoad(mech) {
+  B.rows = mech.reactions.map((r) => ({ ...bBlank(r.type), ...r, n_ox: r.type === "mvk" && r.n_ox !== 0.5 ? r.n_ox : "" }));
+  B.feedA = mech.feed_A || ""; B.feedB = mech.feed_B || ""; B.product = mech.product || ""; B.unmeasured = mech.unmeasured || [];
+  B.formulas = mech.formulas || ""; $("b-formulas").value = B.formulas;
+  if (mech.name) $("b-name").value = mech.name;
+  bRender(); bDirty();
+}
+async function bCheck() {
+  try {
+    const c = (await api("/api/mech/check", { mechanism: bMech() })).check;
+    B.checked = c; B.feedA = c.feed_A; B.feedB = c.feed_B; B.product = c.product;
+    $("b-checked").hidden = false;
+    const gases = c.species.filter((s) => !s.surface && s.name !== "I").map((s) => s.name);
+    const fill = (id, list, cur, none) => { const s = $(id); s.innerHTML = ""; if (none) s.append(el("option", { value: "none" }, "nothing (MFC B off)")); list.forEach((g) => s.append(el("option", { value: g }, g))); s.value = cur || (none ? "none" : list[0]); };
+    fill("b-feedA", gases, c.feed_A); fill("b-feedB", gases, c.feed_B, true); fill("b-product", gases, c.product);
+    const T = $("b-species");
+    T.querySelector("thead").innerHTML = ""; T.querySelector("thead").append(el("tr", {}, ...["Species", "What it is", "GC sees it"].map((h) => el("th", { class: "first" }, h))));
+    const tb = T.querySelector("tbody"); tb.innerHTML = "";
+    for (const s of c.species) {
+      const cell = s.surface || s.name === "I" ? el("span", { class: "hint" }, s.surface ? "no (on the catalyst)" : "yes (internal standard)")
+        : el("input", { type: "checkbox", ...(s.measured ? { checked: "" } : {}), "aria-label": `GC sees ${s.name}`,
+          onchange: (ev) => { B.unmeasured = B.unmeasured.filter((x) => x !== s.name); if (!ev.target.checked) B.unmeasured.push(s.name); } });
+      tb.append(el("tr", {}, el("td", { class: "first mono" }, s.name), el("td", { class: "first" }, s.role), el("td", { class: "first" }, cell)));
+    }
+    const ol = $("b-laws"); ol.innerHTML = "";
+    c.reactions.forEach((r) => ol.append(el("li", {}, el("span", { class: "mono" }, r.equation), el("span", { class: "hint" }, `  ${r.label}`), el("div", { class: "src" }, r.rate_law))));
+    const w = $("b-warn"); w.innerHTML = "";
+    c.warnings.forEach((x) => w.append(el("li", {}, x)));
+    if (c.balanced && c.balanced.length) w.append(el("li", {}, `Element balance checked: reaction(s) ${c.balanced.join(", ")} balance.`));
+    w.append(el("li", { class: "hint" }, `${c.n_params} numbers to fit: ${c.params.join(", ")}.`));
+    setMsg("b-msg", "The mechanism reads correctly.", "ok");
+  } catch (e) { $("b-checked").hidden = true; setMsg("b-msg", e.message, "err"); }
+}
+function bKnobs() {
+  const K = $("b-knobs"); K.innerHTML = "";
+  const def = [["P", "Pressure", "bar", 10], ["VA", "Flow MFC A", "mL/min", 20], ["VB", "Flow MFC B", "mL/min", 20], ["VI", "Inert flow", "mL/min", 10], ["T", "Temperature", "°C", 330]];
+  def.forEach(([k, n, u, v]) => K.append(el("label", {}, `${n} `, el("span", { class: "unit" }, u), el("input", { type: "number", step: "any", id: "b-k-" + k, value: String(v) }))));
+}
+async function bPreview() {
+  try {
+    const knobs = {}; ["P", "VA", "VB", "VI", "T"].forEach((k) => { knobs[k] = +$("b-k-" + k).value; });
+    const p = (await api("/api/mech/preview", { mechanism: bMech(), knobs })).preview;
+    const body = $("b-prev-body"); body.innerHTML = "";
+    body.append(el("p", {}, `Conversion of ${B.feedA}: ${fmt(p.conversion, 1)} %`));
+    body.append(el("p", { class: "mono" }, "Outlet (mol-%): " + p.gas.map((g) => `${g.name} ${fmt(g.y, 2)}${g.measured ? "" : " (GC cannot see)"}`).join(" · ")));
+    if (p.surface.length) body.append(el("p", { class: "mono" }, "Catalyst surface at the outlet (fraction of sites): " + p.surface.map((s) => `${s.name === "*" ? "free" : s.name} ${fmt(s.theta, 3)}`).join(" · ")));
+    setMsg("b-prev-msg", "");
+  } catch (e) { setMsg("b-prev-msg", e.message, "err"); }
+}
+function bRenderSaved() {
+  const box = $("b-saved"); box.innerHTML = "";
+  if (!B.saved.length) { box.append(el("p", { class: "hint" }, "No mechanisms saved yet: check one above and press Save, or load an example's candidates.")); return; }
+  B.saved.forEach((m, i) => box.append(el("div", { class: "b-item" },
+    el("b", {}, m.name), el("span", { class: "mono" }, m.reactions.map((r) => `${r.lhs} ${r.arrow === "<=>" ? "⇌" : "→"} ${r.rhs} [${r.type}]`).join(";  ")),
+    el("button", { type: "button", class: "row-btn", title: "edit", "aria-label": `edit ${m.name}`, onclick: () => { bLoad(m); $("builder").scrollIntoView(); } }, "✎"),
+    el("button", { type: "button", class: "row-btn", title: "remove", "aria-label": `remove ${m.name}`, onclick: () => { B.saved.splice(i, 1); bRenderSaved(); } }, "✕"))));
+}
+function bShowExample() {
+  const e = B.lib.examples.find((x) => x.file === $("b-example").value);
+  if (!e) return;
+  $("b-example-text").textContent = e.text;
+  $("b-example-dl").href = "/examples/mechanisms/" + e.file; $("b-example-dl").setAttribute("download", e.file);
+}
+async function bRank() {
+  try {
+    const b = { mechanisms: B.saved, source: B.src };
+    if (B.src === "example") b.example = $("b-example").value;
+    if (B.src === "upload") { if (!B.upload) throw new Error("choose a CSV file first"); b.text = B.upload.text; b.name = B.upload.name; }
+    setMsg("b-rank-msg", "");
+    bRenderJob((await api("/api/mech/start", b)).job); bPoll();
+  } catch (e) { setMsg("b-rank-msg", e.message, "err"); }
+}
+function bPoll() {
+  if (B.poll) return;
+  B.poll = setInterval(async () => {
+    try { const j = (await api("/api/mech/status")).job; bRenderJob(j); if (!j || j.status !== "running") { clearInterval(B.poll); B.poll = null; } }
+    catch (e) { clearInterval(B.poll); B.poll = null; setMsg("b-rank-msg", e.message, "err"); }
+  }, 1000);
+}
+function bRenderJob(j) {
+  const prev = B.job; B.job = j;
+  const running = !!j && j.status === "running";
+  $("b-progress").hidden = !running; $("b-rank").disabled = running;
+  if (!j) return;
+  if (running) {
+    $("b-prog-title").textContent = `Fitting ${j.total} mechanism(s) · ${j.label} (${j.n_runs} runs) · ${fmt(j.elapsed, 0)} s` + (j.stopping ? " · stopping…" : "");
+    const lg = $("b-log"); lg.innerHTML = ""; j.log.forEach((l) => lg.append(el("li", {}, el("span", { class: "src" }, `${fmt(l.t, 0)} s `), l.msg)));
+    return;
+  }
+  if (j.status === "done") { if (!prev || prev.id !== j.id || prev.status !== "done") bResult(j.result); setMsg("b-rank-msg", `Done in ${fmt(j.elapsed, 0)} s.`, "ok"); }
+  else setMsg("b-rank-msg", j.error || j.status, j.status === "error" ? "err" : "");
+}
+function bResult(R) {
+  B.result = R; B.analysis = null; B.next = null;
+  $("b-next-body").innerHTML = ""; $("b-analysis").hidden = true; $("b-an-body").innerHTML = "";
+  $("b-result").hidden = false;
+  const T = $("b-table");
+  T.querySelector("thead").innerHTML = "";
+  T.querySelector("thead").append(el("tr", {}, ...["#", "Mechanism", "Rate laws", "Typical miss (× GC noise)", "Worst species", "Parameters", "BIC difference", "Evidence weight", "Verdict", ""].map((h, k) => el("th", { class: k < 3 || k >= 8 ? "first" : "" }, h))));
+  const tb = T.querySelector("tbody"); tb.innerHTML = "";
+  R.fits.forEach((f, k) => {
+    const laws = el("td", { class: "first mono f-eq-cell" }); f.rate_laws.forEach((l, j) => laws.append(el("div", {}, `${f.equations[j]}:  ${l}`)));
+    const worst = Object.entries(f.miss).sort((a, b) => b[1] - a[1])[0] || ["–", null];
+    tb.append(el("tr", { class: k === 0 ? "best" : "" }, el("td", { class: "first num" }, String(k + 1)), el("td", { class: "first" }, f.name), laws,
+      el("td", { class: "num" }, fmt(f.x_noise, 2)), el("td", { class: "num" }, `${worst[0]} ${fmt(worst[1], 1)}`), el("td", { class: "num" }, String(f.n_params)),
+      el("td", { class: "num" }, k === 0 ? "0 (best)" : (f.delta_bic > 1e4 ? f.delta_bic.toExponential(1) : fmt(f.delta_bic, 1))),
+      el("td", { class: "num" }, fmt(100 * f.weight, 1) + " %"), el("td", { class: "first" }, f.verdict),
+      el("td", { class: "first" }, el("button", { type: "button", class: "btn small", onclick: () => bOpenAnalysis(f.name) }, "Analyse"),
+        el("button", { type: "button", class: "btn ghost small", title: "load this mechanism into the builder above", onclick: () => { bLoad({ ...f.mechanism, name: f.name }); $("builder").scrollIntoView(); } }, "Edit"))));
+  });
+  const best = R.fits[0], P = $("b-params");
+  P.querySelector("thead").innerHTML = ""; P.querySelector("thead").append(el("tr", {}, ...["Parameter", "Value", "Range (±1 sd)", "Unit"].map((h, k) => el("th", { class: k === 0 || k === 3 ? "first" : "" }, h))));
+  const pb = P.querySelector("tbody"); pb.innerHTML = "";
+  const g = (v) => (v === null || v === undefined ? "–" : Math.abs(v) >= 1e4 || (Math.abs(v) < 1e-2 && v !== 0) ? Number(v).toExponential(2) : fmt(v, 2));
+  best.table.forEach((r) => pb.append(el("tr", {}, el("td", { class: "first mono" }, r.name), el("td", { class: "num" }, g(r.value)), el("td", { class: "num" }, `${g(Math.min(r.lo, r.hi))} – ${g(Math.max(r.lo, r.hi))}`), el("td", { class: "first" }, r.unit))));
+  parityChart($("chart-b-parity"), best.parity);
+}
+function bOpenAnalysis(name) {
+  B.anName = name;
+  $("b-analysis").hidden = false; $("b-an-title").textContent = `What '${name}' says at a set point`; $("b-an-body").innerHTML = "";
+  const K = $("b-a-knobs");
+  if (!K.children.length) {
+    [["P", "Pressure", "bar", 10], ["VA", "Flow MFC A", "mL/min", 20], ["VB", "Flow MFC B", "mL/min", 20], ["VI", "Inert flow", "mL/min", 10], ["T", "Temperature", "°C", 330]]
+      .forEach(([k, n, u, v]) => K.append(el("label", {}, `${n} `, el("span", { class: "unit" }, u), el("input", { type: "number", step: "any", id: "b-a-" + k, value: String(v) }))));
+  }
+  $("b-analysis").scrollIntoView({ block: "nearest" });
+  bAnalyse();
+}
+function bBar(v) { if (v === null || v === undefined) return ""; const w = Math.min(Math.abs(v), 1) * 80; return el("span", { class: "b-bar" + (v < 0 ? " neg" : ""), style: `width:${w}px` }); }
+async function bAnalyse() {
+  try {
+    const knobs = {}; ["P", "VA", "VB", "VI", "T"].forEach((k) => { knobs[k] = +$("b-a-" + k).value; });
+    setMsg("b-an-msg", "working…");
+    const a = (await api("/api/mech/analyse", { name: B.anName, knobs })).analysis;
+    B.analysis = { ...a, knobs };
+    setMsg("b-an-msg", "");
+    const body = $("b-an-body"); body.innerHTML = "";
+    const tab = (head, rows) => el("table", {}, el("thead", {}, el("tr", {}, ...head.map((h) => el("th", {}, h)))), el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.map((c) => el("td", {}, c))))));
+    const g = (v, k = 2) => (v === null || v === undefined ? "–" : fmt(v, k));
+    const grid = el("div", { class: "b-an-grid" });
+    grid.append(el("div", {}, el("h4", {}, "At the outlet"),
+      el("p", {}, `Conversion of ${a.feed_A} ${g(a.outlet.conversion, 1)} % · selectivity to ${a.product} ${g(a.outlet.selectivity, 1)} % · yield ${g(a.outlet.yield_, 1)} %`),
+      el("p", { class: "mono" }, Object.entries(a.outlet.y).map(([s, v]) => `${s} ${g(v, 2)}`).join(" · ") + "  (mol-%)"),
+      el("p", { class: "hint" }, "Selectivity and yield are molar: moles of product per mole of A converted / fed.")));
+    grid.append(el("div", {}, el("h4", {}, "Apparent reaction orders (mid-bed)"),
+      tab(["gas", `${a.feed_A} used`, `${a.product} made`], a.orders.map((o) => [o.species, g(o.A), g(o.product)])),
+      el("p", {}, `Apparent activation energy: ${a.feed_A} used ${g(a.Ea_app.A, 0)} kJ/mol, ${a.product} made ${g(a.Ea_app.product, 0)} kJ/mol`),
+      el("p", { class: "hint" }, "What a partial-pressure series and an Arrhenius plot would measure here. A negative order: that gas crowds the sites.")));
+    const top = [...a.control].sort((x, y) => Math.abs(y.product ?? 0) - Math.abs(x.product ?? 0))[0];
+    grid.append(el("div", { class: "wide" }, el("h4", {}, "Which step controls the rate"),
+      tab(["rate constant", "reaction", `${a.product} rate`, "outlet yield"], a.control.map((c) => [c.constant, c.reaction, el("span", {}, g(c.product), bBar(c.product)), el("span", {}, g(c.yield), bBar(c.yield))])),
+      el("p", { class: "b-verdict" }, top ? `Bottleneck for ${a.product}: ${top.constant} (${top.reaction}).` : ""),
+      el("p", { class: "hint" }, "Degree of rate control: 1 = making this step faster speeds the product up one-for-one, 0 = irrelevant, negative = it works against the product. 'Outlet yield' is the same for the whole bed.")));
+    if (a.equilibrium.length) grid.append(el("div", {}, el("h4", {}, "How close each reversible step is to equilibrium"),
+      tab(["reaction", "Q/K", ""], a.equilibrium.map((e) => [e.reaction, g(e.Q_over_K, 3), e.state])),
+      el("p", { class: "hint" }, "Q/K near 1: the step is fast and balanced (it does not limit). Near 0: it runs one way and can limit.")));
+    if (a.coverages.length) grid.append(el("div", {}, el("h4", {}, "The catalyst surface"),
+      tab(["species", "mid-bed", "outlet"], a.coverages.map((c) => [c.name === "*" ? "free sites" : c.name, g(c.mid, 3), g(c.outlet, 3)])),
+      el("p", { class: "b-verdict" }, `Most abundant surface species: ${a.masi === "*" ? "free sites (a bare surface)" : a.masi}.`)));
+    body.append(grid);
+  } catch (e) { setMsg("b-an-msg", e.message, "err"); }
+}
+async function bNext(wide) {
+  try {
+    setMsg("b-next-msg", "searching…");
+    const n = (await api("/api/mech/next_run", { wide })).next_run;
+    B.next = n;
+    setMsg("b-next-msg", "");
+    const body = $("b-next-body"); body.innerHTML = "";
+    const r = n.run;
+    body.append(el("p", { class: "mono" }, `P ${fmt(r.P, 1)} bar · MFC A ${fmt(r.VA, 1)} · MFC B ${fmt(r.VB, 1)} · inert ${fmt(r.VI, 1)} mL/min · ${fmt(r.T_C, 0)} °C · ${fmt(r.wcat, 2)} g`));
+    body.append(el("p", {}, n.message));
+    const T = el("table", { class: "runs-table" });
+    T.append(el("thead", {}, el("tr", {}, el("th", { class: "first" }, "predicted GC (mol-%)"), ...n.species.map((s) => el("th", {}, s)))));
+    const tb = el("tbody"); n.mechanisms.forEach((m, k) => tb.append(el("tr", {}, el("td", { class: "first" }, m), ...n.species.map((s) => el("td", { class: "num" }, fmt(n.predicted[k][s], 2))))));
+    T.append(tb); body.append(el("div", { class: "table-wrap" }, T));
+  } catch (e) { setMsg("b-next-msg", e.message, "err"); }
+}
+function bReport() {
+  const R = B.result; if (!R) return;
+  const L = [];
+  L.push(`# Mechanism comparison`, "", `Fitted to ${R.n_runs} runs (${B.job ? B.job.label : ""}). Misses are in units of the GC noise; a right mechanism misses by about 0.5–1.`, "");
+  L.push("| # | Mechanism | Typical miss | Parameters | BIC difference | Evidence weight | Verdict |", "|---|---|---|---|---|---|---|");
+  R.fits.forEach((f, k) => L.push(`| ${k + 1} | ${f.name} | ${fmt(f.x_noise, 2)} | ${f.n_params} | ${fmt(f.delta_bic, 1)} | ${fmt(100 * f.weight, 1)} % | ${f.verdict} |`));
+  for (const f of R.fits) {
+    L.push("", `## ${f.name}`, "", "Reactions and rate laws:", "");
+    f.equations.forEach((e, j) => L.push(`- \`${e}\`: \`${f.rate_laws[j]}\``));
+    L.push("", "| Parameter | Value | Range (±1 sd) | Unit |", "|---|---|---|---|");
+    f.table.forEach((r) => L.push(`| ${r.name} | ${Number(r.value).toPrecision(3)} | ${Number(Math.min(r.lo, r.hi)).toPrecision(3)} – ${Number(Math.max(r.lo, r.hi)).toPrecision(3)} | ${r.unit} |`));
+    L.push("", "Miss per gas (× GC noise): " + Object.entries(f.miss).map(([s, v]) => `${s} ${fmt(v, 2)}`).join(", "));
+  }
+  const a = B.analysis;
+  if (a) {
+    L.push("", `## Rate analysis of '${a.name}'`, "", `Set point: ${a.knobs.P} bar, MFC A ${a.knobs.VA}, MFC B ${a.knobs.VB}, inert ${a.knobs.VI} mL/min, ${a.knobs.T} °C.`, "");
+    L.push(`Conversion of ${a.feed_A} ${fmt(a.outlet.conversion, 1)} %, selectivity to ${a.product} ${fmt(a.outlet.selectivity, 1)} % (molar).`, "");
+    L.push("| Gas | Order (" + a.feed_A + " used) | Order (" + a.product + " made) |", "|---|---|---|");
+    a.orders.forEach((o) => L.push(`| ${o.species} | ${fmt(o.A, 2)} | ${fmt(o.product, 2)} |`));
+    L.push("", `Apparent activation energy: ${fmt(a.Ea_app.A, 0)} kJ/mol (${a.feed_A} used), ${fmt(a.Ea_app.product, 0)} kJ/mol (${a.product} made).`, "");
+    L.push("| Rate constant | Reaction | Degree of rate control | Outlet-yield sensitivity |", "|---|---|---|---|");
+    a.control.forEach((c) => L.push(`| ${c.constant} | \`${c.reaction}\` | ${fmt(c.product, 2)} | ${fmt(c.yield, 2)} |`));
+    if (a.equilibrium.length) { L.push("", "| Reversible step | Q/K | |", "|---|---|---|"); a.equilibrium.forEach((e) => L.push(`| \`${e.reaction}\` | ${fmt(e.Q_over_K, 3)} | ${e.state} |`)); }
+    if (a.coverages.length) L.push("", "Surface coverages (mid-bed): " + a.coverages.map((c) => `${c.name === "*" ? "free" : c.name} ${fmt(c.mid, 3)}`).join(", ") + `. Most abundant: ${a.masi}.`);
+  }
+  const n = B.next;
+  if (n) {
+    const r = n.run;
+    L.push("", "## Suggested next run", "", `${r.P} bar, MFC A ${r.VA}, MFC B ${r.VB}, inert ${r.VI} mL/min, ${r.T_C} °C, ${r.wcat} g. ${n.message}`);
+  }
+  L.push("", "_Made with the mechanism builder of the reactor twin. Kinetic numbers are placeholders until fitted to real data._");
+  const blob = new Blob([L.join("\n")], { type: "text/markdown" });
+  const aEl = el("a", { href: URL.createObjectURL(blob), download: "mechanism-report.md" }); document.body.append(aEl); aEl.click(); aEl.remove();
+}
+async function builderInit() {
+  try { B.lib = await api("/api/mech/library"); } catch (e) { setMsg("b-msg", "the mechanism builder is not available: " + e.message, "err"); return; }
+  const ts = $("b-template");
+  B.lib.templates.forEach((t) => ts.append(el("option", { value: t.key }, t.name)));
+  ts.addEventListener("change", () => { const t = B.lib.templates.find((x) => x.key === ts.value); $("b-template-text").textContent = t ? t.about : ""; if (t) bLoad(t.mechanism); });
+  const types = $("b-types");
+  B.lib.types.forEach((t) => types.append(el("div", {}, el("b", {}, t.label), el("span", { class: "mono" }, t.formula), t.when, el("span", { class: "src" }, " Fitted: " + t.params))));
+  const ex = $("b-example"); B.lib.examples.forEach((e) => ex.append(el("option", { value: e.file }, e.title)));
+  ex.addEventListener("change", bShowExample); bShowExample();
+  $("b-add").addEventListener("click", () => { B.rows.push(bBlank()); bRender(); bDirty(); });
+  $("b-add-step").addEventListener("click", () => { B.rows.push({ ...bBlank("elementary"), arrow: "<=>" }); bRender(); bDirty(); });
+  $("b-clear").addEventListener("click", () => { B.rows = []; B.feedA = B.feedB = B.product = B.formulas = ""; B.unmeasured = []; $("b-formulas").value = ""; bRender(); bDirty(); });
+  $("b-formulas").addEventListener("input", (ev) => { B.formulas = ev.target.value; bDirty(); });
+  $("b-report").addEventListener("click", bReport);
+  $("b-next-in").addEventListener("click", () => bNext(false));
+  $("b-next-wide").addEventListener("click", () => bNext(true));
+  $("b-an-go").addEventListener("click", bAnalyse);
+  $("b-check").addEventListener("click", bCheck);
+  $("b-feedA").addEventListener("change", (ev) => { B.feedA = ev.target.value; bCheck(); });
+  $("b-feedB").addEventListener("change", (ev) => { B.feedB = ev.target.value; bCheck(); });
+  $("b-product").addEventListener("change", (ev) => { B.product = ev.target.value; bCheck(); });
+  $("b-preview").addEventListener("click", bPreview);
+  $("b-save").addEventListener("click", () => {
+    if (!B.checked) { setMsg("b-msg", "check the mechanism first", "err"); return; }
+    const m = JSON.parse(JSON.stringify(bMech()));
+    const i = B.saved.findIndex((x) => x.name === m.name); if (i >= 0) B.saved[i] = m; else B.saved.push(m);
+    bRenderSaved(); setMsg("b-msg", `Saved '${m.name}' to the comparison list.`, "ok");
+  });
+  $("b-load-ex").addEventListener("click", () => { const e = B.lib.examples.find((x) => x.file === $("b-example").value); if (!e) return; e.candidates.forEach((c) => { const i = B.saved.findIndex((x) => x.name === c.name); const m = { ...c.mechanism, name: c.name }; if (i >= 0) B.saved[i] = m; else B.saved.push(m); }); bRenderSaved(); });
+  document.querySelectorAll(".b-src .seg-btn").forEach((b) => b.addEventListener("click", () => {
+    B.src = b.dataset.bsrc; document.querySelectorAll(".b-src .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+    ["example", "upload", "runs"].forEach((k) => { $("b-src-" + k).hidden = k !== B.src; });
+  }));
+  $("b-file").addEventListener("change", async (ev) => { const f = ev.target.files[0]; if (!f) return; B.upload = { name: f.name, text: await f.text() }; $("b-file-name").textContent = `${f.name} (${B.upload.text.split(/\r?\n/).filter((l) => l.trim()).length - 1} runs)`; });
+  $("b-rank").addEventListener("click", bRank);
+  $("b-stop").addEventListener("click", async () => { try { bRenderJob((await api("/api/mech/stop", {})).job); } catch (e) { setMsg("b-rank-msg", e.message, "err"); } });
+  bKnobs(); bRender(); bRenderSaved();
+}
