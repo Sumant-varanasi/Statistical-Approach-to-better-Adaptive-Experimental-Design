@@ -1,0 +1,7 @@
+# The mechanism consecutive_noisy.csv was calculated from.
+feed A = A
+feed B = B
+product = C
+A + B -> X ; type=lh
+X + B -> C ; type=lh
+A -> D ; type=power_law

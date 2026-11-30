@@ -1,0 +1,6 @@
+# Power law, no surface.
+feed A = A
+feed B = B
+product = C
+A + B -> C ; type=power_law
+A -> D ; type=power_law

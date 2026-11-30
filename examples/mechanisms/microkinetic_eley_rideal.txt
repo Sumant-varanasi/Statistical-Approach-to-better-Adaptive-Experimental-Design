@@ -1,0 +1,6 @@
+# B reacts from the gas with adsorbed A.
+feed A = A
+feed B = B
+product = C
+A + B -> C ; type=eley_rideal
+A -> D ; type=power_law
