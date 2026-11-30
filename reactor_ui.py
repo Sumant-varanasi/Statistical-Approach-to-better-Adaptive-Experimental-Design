@@ -11,6 +11,9 @@ learned, explore what the model expects when a knob moves, and try it all on the
 reactor first.  Also (v7): the reaction finder (which reactions do the GC readings support?
 smart/discovery.py, with worked example files), the v7 advisor that checks and repairs its
 own reaction network, and an optional profit vs selectivity trade-off curve (smart/pareto.py).
+Also: the mechanism builder (smart/mechanisms.py): any number of reactions, a rate-law type for
+each from a drop-down list, intermediate steps with adsorbed species, fitted and ranked against a
+run log.
 
 No extra packages: Python's own http.server + the smart/ package.  Runs on your own machine
 and nothing leaves it.  One campaign at a time (the page is the campaign).
@@ -38,10 +41,22 @@ from smart.systems import (SYSTEMS, LOW, HIGH, MAX_STEP, MIN_TOTAL_FLOW, WCAT, A
 from smart.advisor import SmartAdvisor, VirtualReactor, profit_from_gc, kpis_from_gc, dT_ad_from_gc, step_box
 from smart.kinetics import HOURS_PER_RUN
 from smart import discovery as D
+from smart import mechanisms as M
 from smart.pareto import tradeoff as pareto_tradeoff, spec_for_point
 
 UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
 EX_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "discovery")
+MECH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "examples", "mechanisms")
+MECH_EXAMPLES = [
+    dict(file="consecutive_noisy.csv", prefix="consecutive",
+         title="Through a gas-phase intermediate (A → X → C)",
+         text="30 runs of a kinetic study, GC noise added. Calculated from A + B → X and X + B → C (both "
+              "Langmuir–Hinshelwood) and A → D. X is seen by the GC."),
+    dict(file="microkinetic_noisy.csv", prefix="microkinetic",
+         title="Elementary steps with adsorbed intermediates",
+         text="30 runs, GC noise added. Calculated from A + * ⇌ A*, B + * ⇌ B*, A* + B* → C* + *, C* ⇌ C + * "
+              "and A → D. Fitting the elementary steps takes a few minutes; the overall rate laws take seconds."),
+]
 VERSIONS = ("v5", "v6", "v7")
 REVISE_SECONDS = 60.0                  # v7 on the page: longest check-and-repair of the network per Get advice
 KNOB_KEYS = ["P", "VA", "VB", "VI", "T"]
@@ -1111,14 +1126,244 @@ class Finder:
 
 
 
+class Builder:
+    """The mechanism builder on the page (smart/mechanisms.py): reactions typed row by row with a
+    mechanism type from a drop-down, any species names, intermediate steps with * sites.  Checks a
+    mechanism, previews it at a set point, and fits / ranks saved mechanisms against a run log
+    (in a background thread, with progress, because elementary steps can take minutes)."""
+
+    def __init__(self, campaign):
+        self.camp = campaign
+        self.lock = threading.Lock()
+        self.run_lock = threading.Lock()
+        self.job = None
+        self.n = 0
+
+    def _fitted(self, name):
+        with self.lock:
+            j = self.job
+            if j is None or j["status"] != "done":
+                raise ValueError("fit and rank the list first")
+            for f in j["fits"]:
+                if f["name"] == name:
+                    return f, j["data"]
+        raise ValueError(f"no fitted mechanism called '{name}'")
+
+    def analyse(self, b):
+        """Rate analysis of a fitted mechanism at a set point (mechanisms.analyse)."""
+        f, data = self._fitted(b.get("name"))
+        k = b.get("knobs") or {}
+        try:
+            row = [float(k.get("P", 10)), float(k.get("VA", 20)), float(k.get("VB", 20)), float(k.get("VI", 10)),
+                   K(k.get("T", 330)), float(b.get("wcat") or np.median(data["phys"][:, 5]))]
+        except (TypeError, ValueError):
+            raise ValueError("every knob needs a number") from None
+        a = M.analyse(f["mechanism"], f["theta"], row, a_spec=data.get("a_spec", M.A_SPEC))
+        r3 = lambda v: rnd(v, 3) if v is not None and np.isfinite(v) else None
+        out = dict(name=f["name"], feed_A=a["feed_A"], product=a["product"], masi=a["masi"],
+                   outlet=dict(y={s: rnd(100 * v, 3) for s, v in a["outlet"]["y"].items()},
+                               conversion=r3(100 * a["outlet"]["conversion"]), selectivity=r3(100 * a["outlet"]["selectivity"]),
+                               yield_=r3(100 * a["outlet"]["yield_"])),
+                   orders=[{k2: (r3(v) if not isinstance(v, str) else v) for k2, v in o.items()} for o in a["orders"]],
+                   Ea_app={k2: r3(v) for k2, v in a["Ea_app"].items()},
+                   control=[{k2: (r3(v) if not isinstance(v, str) else v) for k2, v in c.items()} for c in a["control"]],
+                   equilibrium=[dict(e, Q_over_K=r3(e["Q_over_K"])) for e in a["equilibrium"]],
+                   coverages=[dict(name=c["name"], mid=rnd(c["mid"], 4), outlet=rnd(c["outlet"], 4)) for c in a["coverages"]])
+        return dict(analysis=finite(out))
+
+    def next_run(self, b):
+        """The next run that would best tell the best-supported mechanisms apart."""
+        with self.lock:
+            j = self.job
+            if j is None or j["status"] != "done":
+                raise ValueError("fit and rank the list first")
+            fits, data = j["fits"], j["data"]
+        if len(fits) < 2:
+            raise ValueError("there is only one mechanism: save at least two to compare")
+        if not self.run_lock.acquire(blocking=False):
+            raise ValueError("still working on the previous next-run search")
+        try:
+            nr = M.discriminating_run(fits, data, wide=bool(b.get("wide")), a_spec=data.get("a_spec", M.A_SPEC))
+        finally:
+            self.run_lock.release()
+        nr["predicted"] = [{s: rnd(100 * v, 3) for s, v in p.items()} for p in nr["predicted"]]
+        nr["run"] = {k: rnd(v, 2) for k, v in nr["run"].items()}
+        nr["separation"] = rnd(nr["separation"], 2)
+        return dict(next_run=finite(nr))
+
+    def library(self, b=None):
+        ex = []
+        for e in MECH_EXAMPLES:
+            if not os.path.isfile(os.path.join(MECH_DIR, e["file"])):
+                continue
+            cands = []
+            for fn in sorted(os.listdir(MECH_DIR)):
+                if fn.startswith(e["prefix"] + "_") and fn.endswith(".txt"):
+                    with open(os.path.join(MECH_DIR, fn), encoding="utf-8") as fh:
+                        txt = fh.read()
+                    mech = M.parse_mechanism(txt, name=fn[len(e["prefix"]) + 1:-4])
+                    cands.append(dict(name=mech.name, mechanism=mech.to_dict()))
+            ex.append(dict(file=e["file"], title=e["title"], text=e["text"], candidates=cands))
+        templates = [dict(key=t["key"], name=t["name"], about=t["about"],
+                          mechanism=M.parse_mechanism(t["text"], name=t["name"]).to_dict()) for t in M.TEMPLATES]
+        types = [dict(key=k, **v) for k, v in M.MECHANISMS.items()]
+        return dict(types=types, templates=templates, examples=ex)
+
+    def example_file(self, name):
+        if name not in [e["file"] for e in MECH_EXAMPLES]:
+            raise ValueError("no such example file")
+        with open(os.path.join(MECH_DIR, name), encoding="utf-8") as fh:
+            return fh.read()
+
+    @staticmethod
+    def _mech(d, label="the mechanism"):
+        try:
+            return M.mechanism_from_dict(d)
+        except ValueError as e:
+            raise ValueError(f"{label}: {e}") from None
+
+    def check(self, b):
+        m = self._mech(b.get("mechanism") or {})
+        out = m.describe()
+        out.update(feed_A=m.feed_A, feed_B=m.feed_B or "", product=m.product, text=m.text(),
+                   gas=[s for s in m.gas], surface=list(m.surf), formulas=M.formulas_text(m.formulas))
+        return dict(check=out)
+
+    def preview(self, b):
+        """Outlet composition at one set point with the starting-guess kinetics (or a fitted set)."""
+        m = self._mech(b.get("mechanism") or {})
+        k = b.get("knobs") or {}
+        try:
+            row = [float(k.get("P", 10)), float(k.get("VA", 20)), float(k.get("VB", 20)), float(k.get("VI", 10)),
+                   K(k.get("T", 330)), float(b.get("wcat") or self.camp.wcat)]
+        except (TypeError, ValueError):
+            raise ValueError("every knob needs a number") from None
+        theta = b.get("theta")
+        theta = np.asarray(theta, float) if theta is not None and len(theta) == len(m.params) else None
+        F, F0, cov = m.simulate(np.array([row]), theta, a_spec=float(b.get("a_spec") or self.camp.a_spec), coverages=True)
+        if not np.isfinite(F).all():
+            raise ValueError("the model gave no answer at this set point (the surface found no steady state)")
+        y = F[0] / F[0].sum()
+        X = 1 - F[0, m.iA] / F0[0, m.iA]
+        return dict(preview=finite(dict(
+            gas=[dict(name=s, y=rnd(100 * v, 3), measured=s in m.measured) for s, v in zip(m.gas, y)],
+            surface=[dict(name=s, theta=rnd(v, 4)) for s, v in zip(m.surf, cov[0])],
+            conversion=rnd(100 * X, 2), fitted=theta is not None)))
+
+    def _data(self, b):
+        src = b.get("source", "example")
+        if src == "example":
+            return M.load_log(self.example_file(b.get("example"))), b.get("example")
+        if src == "upload":
+            text = b.get("text") or ""
+            if not text.strip():
+                raise ValueError("the uploaded file is empty")
+            return M.load_log(text), b.get("name") or "your file"
+        if src == "runs":
+            with self.camp.lock:
+                n = len(self.camp.runs)
+                if n < 3:
+                    raise ValueError("there are fewer than 3 runs in the table")
+                text, a_spec = self.camp.export_log(), self.camp.a_spec
+            return M.load_log(text, a_spec=a_spec), f"the {n} runs in the table"
+        raise ValueError("unknown data source")
+
+    def start(self, b):
+        cands = b.get("mechanisms") or []
+        mechs, seen = [], set()
+        for i, d in enumerate(cands, 1):
+            name = (d.get("name") or "").strip() or f"mechanism {i}"
+            while name in seen:
+                name += " (2)"
+            seen.add(name)
+            d = dict(d, name=name)
+            mechs.append(self._mech(d, f"'{name}'"))
+        if not mechs:
+            raise ValueError("save at least one mechanism to the list first")
+        data, label = self._data(b)
+        for mm in mechs:
+            M.align(mm, data)                                   # data / mechanism mismatches show now
+        with self.lock:
+            if self.job is not None and self.job["status"] == "running":
+                raise ValueError("still fitting the previous list: wait, or press Stop")
+            self.n += 1
+            job = dict(id=self.n, status="running", log=[], started=time.time(), finished=None, label=label,
+                       n_runs=int(data["n"]), result=None, error=None, cancel=False, total=len(mechs))
+            self.job = job
+        threading.Thread(target=self._run, args=(job, mechs, data), daemon=True).start()
+        return self.status()
+
+    def _run(self, job, mechs, data):
+        try:
+            fits = []
+            for k, mm in enumerate(mechs, 1):
+                if job["cancel"]:
+                    raise InterruptedError
+                t0 = time.time()
+                with self.lock:
+                    job["log"].append(dict(t=round(t0 - job["started"], 1), msg=f"fitting '{mm.name}' ({k} of {len(mechs)}, "
+                                                                               f"{len(mm.params)} parameters)…"))
+                f = M.fit(mm, data, n_starts=2 if not mm.nsf else 1)
+                fits.append(f)
+                with self.lock:
+                    job["log"].append(dict(t=round(time.time() - job["started"], 1),
+                                           msg=f"'{mm.name}': typical miss {f['x_noise']:.2f} × GC noise ({time.time() - t0:.0f} s)"))
+            ranked = M.rank_fits(fits)
+            res = [self._view(f) for f in ranked]
+            with self.lock:
+                job.update(status="done", result=finite(dict(fits=res, n_runs=int(data["n"]))), finished=time.time(),
+                           fits=ranked, data=data)
+        except InterruptedError:
+            with self.lock:
+                job.update(status="stopped", error="stopped", finished=time.time())
+        except Exception as e:
+            with self.lock:
+                job.update(status="error", error=f"{type(e).__name__}: {e}" if not isinstance(e, ValueError) else str(e),
+                           finished=time.time())
+
+    @staticmethod
+    def _view(f):
+        m = f["mechanism"]
+        meas = f["measured"]
+        par = dict(species=f["species"][:-1], meas=np.round(meas[:, :-1], 5).tolist(),
+                   pred=np.round(f["predicted"][:, :-1], 5).tolist())
+        return dict(name=f["name"], x_noise=rnd(f["x_noise"], 3), delta_bic=rnd(f["delta_bic"], 1), weight=rnd(f["weight"], 4),
+                    verdict=f["verdict"], fits=f["fits"], n_params=f["n_params"],
+                    miss={s: rnd(v, 2) for s, v in f["miss"].items()},
+                    rate_laws=[r["rate_law"] for r in m.describe()["reactions"]],
+                    equations=[st.equation() for st in m.steps],
+                    table=[{k: (float(f"{v:.4g}") if isinstance(v, float) and np.isfinite(v) else v) for k, v in r.items()}
+                           for r in f["table"]],
+                    theta=[float(v) for v in f["theta"]], parity=par, mechanism=m.to_dict())
+
+    def stop(self, b=None):
+        with self.lock:
+            if self.job is not None and self.job["status"] == "running":
+                self.job["cancel"] = True
+        return self.status()
+
+    def status(self, b=None):
+        with self.lock:
+            j = self.job
+            if j is None:
+                return dict(job=None)
+            out = {k: j[k] for k in ("id", "status", "label", "n_runs", "error", "total")}
+            out.update(log=list(j["log"]), elapsed=round((j["finished"] or time.time()) - j["started"], 1),
+                       stopping=j["cancel"], result=j["result"])
+        return dict(job=out)
+
+
 CAMP = Campaign()
 FINDER = Finder(CAMP)
+BUILDER = Builder(CAMP)
 ROUTES = {
     "/api/settings": CAMP.settings, "/api/runs/add": CAMP.add_run, "/api/runs/update": CAMP.update_run,
     "/api/runs/delete": CAMP.delete_run, "/api/runs/clear": CAMP.clear, "/api/runs/import": CAMP.import_csv,
     "/api/example": CAMP.example, "/api/analyse": CAMP.analyse, "/api/simulate": CAMP.simulate,
     "/api/landscape": CAMP.landscape, "/api/tradeoff": CAMP.tradeoff, "/api/tradeoff/aim": CAMP.tradeoff_aim,
     "/api/finder/start": FINDER.start, "/api/finder/stop": FINDER.stop, "/api/finder/next_run": FINDER.next_run,
+    "/api/mech/check": BUILDER.check, "/api/mech/preview": BUILDER.preview, "/api/mech/start": BUILDER.start,
+    "/api/mech/stop": BUILDER.stop, "/api/mech/analyse": BUILDER.analyse, "/api/mech/next_run": BUILDER.next_run,
 }
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
         ".svg": "image/svg+xml", ".png": "image/png"}
@@ -1168,6 +1413,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(FINDER.examples())
             if path == "/api/finder/status":
                 return self._json(FINDER.status())
+            if path == "/api/mech/library":
+                return self._json(BUILDER.library())
+            if path == "/api/mech/status":
+                return self._json(BUILDER.status())
+            if path.startswith("/examples/mechanisms/"):
+                name = os.path.basename(path)
+                return self._send(BUILDER.example_file(name), "text/csv", download=name)
             if path.startswith("/examples/discovery/"):
                 name = os.path.basename(path)
                 ctype = "text/csv" if name.endswith(".csv") else "text/plain; charset=utf-8"
