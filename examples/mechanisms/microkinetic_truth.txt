@@ -1,0 +1,9 @@
+# The mechanism microkinetic_noisy.csv was calculated from.
+feed A = A
+feed B = B
+product = C
+A + * <=> A* ; type=elementary
+B + * <=> B* ; type=elementary
+A* + B* -> C* + * ; type=elementary
+C* <=> C + * ; type=elementary
+A -> D ; type=power_law

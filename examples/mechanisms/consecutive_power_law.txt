@@ -1,0 +1,7 @@
+# The same steps, but power-law rates (no site competition).
+feed A = A
+feed B = B
+product = C
+A + B -> X ; type=power_law
+X + B -> C ; type=power_law
+A -> D ; type=power_law
