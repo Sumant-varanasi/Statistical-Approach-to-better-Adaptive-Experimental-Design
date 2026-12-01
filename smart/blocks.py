@@ -224,12 +224,15 @@ def normalise(net):
                              "Keep one block and switch 'reversible' on if it runs both ways.")
         seen[key] = k
     species = {}
+    given = {q["gives"] for q in blocks}
     for s, v in (net.get("species") or {}).items():
         role = role_of(str(s))
+        if str(s) not in given:
+            continue
         v = v or {}
         entry = {}
-        if role == "intermediate" and "outlet" in v:
-            entry["outlet"] = bool(v["outlet"])
+        if role == "intermediate" and "outlet" in v and not v["outlet"]:
+            entry["outlet"] = False                              # reaching the outlet is the default: not stored
         cost = _num(v.get("disposal"), f"The disposal cost of {s}", 0.0, 1e6)
         if cost is not None and role in ("unwanted", "intermediate"):
             entry["disposal"] = cost
@@ -464,6 +467,8 @@ def suggestions(net, comp=None):
             return
         if gives in reacts or tuple(sorted(reacts)) + ("->", gives, releases) in have:
             return
+        if any(sorted(q["reacts"]) == sorted(reacts) and role_of(q["gives"]) == role_of(gives) for q in blocks):
+            return                                                # these reactants already give a species of this kind
         c = {a: sum(comp[s][a] for s in reacts) - (comp[releases][a] if releases else 0) for a in ("A", "B")}
         if min(c.values()) < 0 or sum(c.values()) == 0 or (gives in comp and comp[gives] != c):
             return

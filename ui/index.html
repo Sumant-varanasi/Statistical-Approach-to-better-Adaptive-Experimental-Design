@@ -6,7 +6,7 @@
 <title>Reactor Advisor</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="app.css?v=8a">
+<link rel="stylesheet" href="app.css?v=9a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c8521f'/%3E%3Cpath d='M10 7h12v4h-2v9a4 4 0 0 1-8 0V11h-2z' fill='white'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -18,7 +18,7 @@
     <span id="chem-badge" class="badge">complex</span>
   </div>
   <nav class="jump" aria-label="Sections">
-    <a href="#advice">Advice</a><a href="#runs">Runs</a><a href="#learned">Chemistry</a><a href="#explore">Explore</a><a href="#finder">Reaction finder</a><a href="#builder">Mechanism builder</a>
+    <a href="#reaction">Reaction</a><a href="#runs">Runs</a><a href="#advice">Advice</a><a href="#learned">Chemistry</a><a href="#explore">Explore</a><a href="#finder">Reaction finder</a><a href="#builder">Mechanism builder</a>
   </nav>
   <div class="top-right">
     <span id="status" class="status" role="status" aria-live="polite">no runs yet</span>
@@ -35,8 +35,9 @@
     <p class="hint">Set once per catalyst loading. The advisor never asks you to change the catalyst.</p>
 
     <fieldset>
-      <legend>Chemistry</legend>
-      <div class="chem-choice" id="chem-choice"></div>
+      <legend>Reaction in use</legend>
+      <ol class="chem-summary" id="chem-summary"></ol>
+      <a class="btn small" href="#reaction" id="chem-change">Change the reaction</a>
     </fieldset>
 
     <fieldset>
@@ -116,6 +117,130 @@
 <!-- ================================================================ main -->
 <main class="main">
 
+  <ol class="steps" id="steps" aria-label="Steps">
+    <li><a href="#reaction"><b>1</b><span>Build the reaction<small id="step-1"></small></span></a></li>
+    <li><a href="#runs"><b>2</b><span>Add runs<small id="step-2"></small></span></a></li>
+    <li><a href="#advice"><b>3</b><span>Get advice<small id="step-3"></small></span></a></li>
+    <li><a href="#learned"><b>4</b><span>See what was learned<small id="step-4"></small></span></a></li>
+  </ol>
+
+  <!-- ---------------------------------------------------------- your reaction: building blocks -->
+  <section id="reaction" class="card" aria-labelledby="reaction-h">
+    <div class="card-head">
+      <h2 id="reaction-h">Your reaction</h2>
+      <span id="rx-state" class="pill"></span>
+      <div class="actions">
+        <button type="button" class="btn" id="rx-toggle" aria-expanded="true">Hide the builder</button>
+      </div>
+    </div>
+    <p class="rx-line mono" id="rx-line"></p>
+
+    <div id="rx-body" class="rx-body">
+      <p class="hint">Put the reaction together from blocks; nothing has to be typed. <b>A</b> and <b>B</b> are the two feeds, <b>C</b> is the product you want, <b>D, E, …</b> are unwanted products and <b>X, Y, Z</b> are intermediates. The mass balance and the rest of the physics are checked as you build.</p>
+      <div class="rx-start">
+        <label>Start from a ready-made reaction
+          <select id="rx-preset" aria-label="ready-made reaction"><option value="">choose…</option></select>
+        </label>
+        <button type="button" class="btn" id="rx-empty">Start with no blocks</button>
+        <span class="hint" id="rx-preset-text"></span>
+      </div>
+
+      <div class="rx-layout">
+        <div class="rx-col">
+          <figure class="rx-diagram">
+            <div id="rx-diagram" role="img" aria-label="The reaction network as a diagram"></div>
+            <figcaption class="rx-legend">
+              <span class="rx-key feed">feed</span><span class="rx-key wanted">wanted product</span><span class="rx-key unwanted">unwanted product</span><span class="rx-key intermediate">intermediate</span><span class="rx-key intermediate hidden-x">intermediate that does not reach the outlet</span>
+            </figcaption>
+          </figure>
+          <div id="rx-problems" class="rx-problems"></div>
+          <h3 class="rx-h">Blocks</h3>
+          <div id="rx-blocks" class="rx-blocks"></div>
+        </div>
+
+        <div class="rx-col">
+          <div class="rx-add">
+            <h3>Add a block</h3>
+            <p class="hint" id="rx-suggest-lead"></p>
+            <div id="rx-suggest" class="rx-suggest"></div>
+            <details class="fold" id="rx-compose">
+              <summary>Build a block yourself</summary>
+              <div class="rx-step">
+                <span class="label">1 · What reacts?</span>
+                <div id="rx-pick" class="rx-chips"></div>
+                <p class="hint">Click one or two species. Click a species twice for two of it.</p>
+              </div>
+              <div class="rx-step">
+                <span class="label">2 · What does it give?</span>
+                <div id="rx-gives" class="rx-gives"></div>
+              </div>
+              <div class="rx-step">
+                <span class="label">3 · Switches</span>
+                <label class="rx-switch"><input type="checkbox" id="rx-rev"> Reversible: runs both ways and stops at its equilibrium</label>
+                <label class="rx-switch" id="rx-outlet-wrap"><input type="checkbox" id="rx-outlet" checked> The intermediate reaches the outlet (the GC sees it)</label>
+                <label class="rx-inline">It also sets free <select id="rx-rel" aria-label="species set free"></select></label>
+              </div>
+              <div class="rx-preview">
+                <span class="mono" id="rx-preview"></span>
+                <button type="button" class="btn primary" id="rx-add-btn">Add this block</button>
+              </div>
+            </details>
+            <p id="rx-msg" class="msg" role="status"></p>
+          </div>
+
+          <div>
+            <h3 class="rx-h">Species</h3>
+            <div class="table-wrap"><table class="runs-table rx-species" id="rx-species"><thead></thead><tbody></tbody></table></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="rx-foot">
+        <div id="rx-advisor" class="rx-advisor"></div>
+        <div class="actions">
+          <button type="button" class="btn primary" id="rx-use">Use this reaction for the campaign</button>
+          <button type="button" class="btn" id="rx-to-builder" title="Load these reactions into the Mechanism builder to try other rate laws and fit them to runs">Compare rate laws in the Mechanism builder</button>
+          <span id="rx-use-msg" class="msg" role="status"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- ---------------------------------------------------------- runs -->
+  <section id="runs" class="card" aria-labelledby="runs-h">
+    <div class="card-head">
+      <h2 id="runs-h">Your runs</h2>
+      <div class="actions">
+        <button type="button" class="btn" id="btn-add">Add a run</button>
+        <label class="btn file"><input type="file" id="file" accept=".csv,text/csv">Import CSV</label>
+        <a class="btn ghost" id="dl-log" href="/api/export/log.csv" download>Export CSV</a>
+        <button type="button" class="btn" id="btn-example">Load 5 screening runs (virtual)</button>
+        <button type="button" class="btn danger ghost" id="btn-clear">Clear</button>
+      </div>
+    </div>
+    <p id="runs-msg" class="msg" role="status"></p>
+    <p class="hint">Set points as you set them; GC as it prints them (mole fractions or %); how long the run lasted. Profit, conversion, selectivity and the adiabatic temperature rise are worked out from the GC with the inert as internal standard. Order matters: the next suggestion starts from the last row, and a repeated set point later in the log is what lets the model see catalyst drift.</p>
+
+    <form id="run-form" class="run-form" hidden autocomplete="off">
+      <h3 id="run-form-title">Add a run</h3>
+      <div class="grid5" id="run-inputs"></div>
+      <div class="gc-inputs"><span class="label">GC reading</span><div class="grid5" id="gc-inputs"></div></div>
+      <div class="form-actions">
+        <button type="submit" class="btn primary">Save run</button>
+        <button type="button" class="btn ghost" id="run-cancel">Cancel</button>
+        <span class="msg" id="run-msg" role="alert"></span>
+      </div>
+    </form>
+
+    <div class="table-wrap">
+      <table id="runs-table" class="runs-table">
+        <thead></thead><tbody></tbody>
+      </table>
+    </div>
+    <p class="hint" id="runs-note"></p>
+  </section>
+
   <!-- ---------------------------------------------------------- advice -->
   <section id="advice" class="card advice" aria-labelledby="advice-h">
     <div class="card-head">
@@ -130,7 +255,7 @@
     <p id="advice-msg" class="msg" role="status"></p>
 
     <div id="advice-empty" class="empty">
-      <p><strong>Three steps.</strong> Set up the campaign on the left, add at least three runs below (or load the five screening runs on the virtual reactor), then press <em>Get advice</em>.</p>
+      <p><strong>Three steps.</strong> Build your reaction from blocks at the top, add at least three runs above (or load the five screening runs on the virtual reactor), then press <em>Get advice</em>.</p>
       <button type="button" class="btn" id="btn-example-2">Load the 5 screening runs on the virtual reactor</button>
     </div>
 
@@ -179,40 +304,6 @@
         </div>
       </details>
     </div>
-  </section>
-
-  <!-- ---------------------------------------------------------- runs -->
-  <section id="runs" class="card" aria-labelledby="runs-h">
-    <div class="card-head">
-      <h2 id="runs-h">Your runs</h2>
-      <div class="actions">
-        <button type="button" class="btn" id="btn-add">Add a run</button>
-        <label class="btn file"><input type="file" id="file" accept=".csv,text/csv">Import CSV</label>
-        <a class="btn ghost" id="dl-log" href="/api/export/log.csv" download>Export CSV</a>
-        <button type="button" class="btn" id="btn-example">Load 5 screening runs (virtual)</button>
-        <button type="button" class="btn danger ghost" id="btn-clear">Clear</button>
-      </div>
-    </div>
-    <p id="runs-msg" class="msg" role="status"></p>
-    <p class="hint">Set points as you set them; GC as it prints them (mole fractions or %); how long the run lasted. Profit, conversion, selectivity and the adiabatic temperature rise are worked out from the GC with the inert as internal standard. Order matters: the next suggestion starts from the last row, and a repeated set point later in the log is what lets the model see catalyst drift.</p>
-
-    <form id="run-form" class="run-form" hidden autocomplete="off">
-      <h3 id="run-form-title">Add a run</h3>
-      <div class="grid5" id="run-inputs"></div>
-      <div class="gc-inputs"><span class="label">GC reading</span><div class="grid5" id="gc-inputs"></div></div>
-      <div class="form-actions">
-        <button type="submit" class="btn primary">Save run</button>
-        <button type="button" class="btn ghost" id="run-cancel">Cancel</button>
-        <span class="msg" id="run-msg" role="alert"></span>
-      </div>
-    </form>
-
-    <div class="table-wrap">
-      <table id="runs-table" class="runs-table">
-        <thead></thead><tbody></tbody>
-      </table>
-    </div>
-    <p class="hint" id="runs-note"></p>
   </section>
 
   <!-- ---------------------------------------------------------- chemistry -->
@@ -452,6 +543,6 @@
 <div id="tip" class="tip" role="tooltip" hidden></div>
 <div id="overlay" class="overlay" hidden aria-hidden="true"><div class="spinner" aria-hidden="true"></div><p id="overlay-text">Thinking…</p></div>
 
-<script src="app.js?v=8a"></script>
+<script src="app.js?v=9a"></script>
 </body>
 </html>

@@ -504,6 +504,37 @@ within 0.33 % (of the best possible profit) of the true curve and the predicted 
 0.07 percentage point, but the predicted profit is 0.4–0.65 per hour (2–3.5 %) too high along the
 curve; the selective end is the weakest part (its last point 4.6 % below the true curve).
 
+### 8.8 Building blocks (`smart/blocks.py`)
+
+A network is a list of blocks; block $j$ has reactants $R$ (one or two species, possibly the same
+twice), one species it gives, $P$, and optionally one it sets free, $Q$.
+
+**Composition.** With $c(\mathrm{A}) = (1, 0)$ and $c(\mathrm{B}) = (0, 1)$ in A- and B-units, the
+block that first makes $P$ defines $c(P) = \sum_{R} c(R) - c(Q)$. Every other block that gives or
+uses $P$ must satisfy the same equation, otherwise the network is refused. A block runs only if all
+its reactants are fed or made (found by repeating the pass until nothing changes).
+
+**Thermodynamics.** The block that first makes $P$ also sets its formation values,
+$H_P = \sum_R H_R - H_Q + \Delta H_j$ and likewise $S_P$, from the block's $\Delta H_j$,
+$\Delta S_j$ (typed, or the default for its change in the number of molecules: $-100$ kJ/mol and
+$-150$ J/mol/K for a join, $-20$ and $0$ for a change, $+100$ and $+150$ for a break-up). For any
+other block $\Delta H = \sum \nu_i H_i$ and $\Delta S = \sum \nu_i S_i$ (Hess's law), and a
+reversible block has $K(T) = \exp(-\Delta H / RT + \Delta S / R)$, so the equilibria of two
+routes to the same species are consistent by construction.
+
+**Hidden intermediate.** Let $X$ be made by $R \to X$ at rate $r_1$ and used by $X + R' \to P$ at
+rate $r_2 = k_2 P_X P_{R'}$, with $k_2$ large. Its balance along the bed, $dF_X/dS = r_1 - r_2$,
+then holds $P_X$ at the small value where $r_2 = r_1$ (pseudo-steady state), and the other balances
+become those of the single reaction
+
+$$R + R' \to P, \qquad r = r_1 ,$$
+
+zero order in $R'$ while it lasts. This is exact in the limit $k_2 \to \infty$ and needs: one block
+that uses $X$, one-way, taking one $X$; one-way blocks making it. A species on both sides of the
+overall reaction cancels. `to_system` replaces the steps by this reaction (several hidden
+intermediates in a chain are done one after the other) and leaves $X$ out of the species; with
+$k_2 = 10^4 k_1$ the explicit steps and the overall reaction differ by 0.0007 mol-% (`test_blocks.py`).
+
 ## 9. Baselines
 
 - **Rules of thumb (script)** (`ChemistPolicy`, a scripted policy, not a human): read conversion

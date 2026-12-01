@@ -19,7 +19,10 @@ reaction network after every run and repair it when the GC readings disagree. Th
 builder** (section 3.13) lets a chemist write any number of reactions with a rate law for each
 chosen from a list (Langmuir–Hinshelwood, Eley–Rideal, Mars–van Krevelen, …) and intermediate
 steps on the catalyst surface, rank them against a run log, see which step controls the rate, and
-get the run that would tell them apart.
+get the run that would tell them apart. With the **building blocks** (section 3.14) a reaction is put
+together from five kinds of block over fixed names (feeds A and B, product C, unwanted D, E, …,
+intermediates X, Y, Z), checked by the physics as it is built, and used as the chemistry of the
+campaign.
 
 **Headline result** (simulated reactor, placeholder kinetics and prices, 10 campaigns of 25 runs):
 the advisor reaches 90 % of the best possible profit in a median of **9–10 runs**, against **21 or
@@ -67,6 +70,7 @@ python test_discovery.py               # 81 checks, ~8 min
 python test_pareto.py                  # 58 checks, ~1 min
 python test_bo.py                      # 29 checks, ~5 min
 python test_mechanisms.py              # 50 checks, ~2 min
+python test_blocks.py                  # 46 checks, ~20 s
 ```
 
 ---
@@ -712,6 +716,84 @@ on simulations of the fitted mechanism cuts their miss 3–5× at 5–10 runs; a
 correction to a mechanism with wrong rate laws cuts its miss by 20 % at 30 runs (and adds noise
 when the mechanism is right, which is why the advisor's committee weighs it by held-out evidence).
 
+### 3.14 Building blocks (`smart/blocks.py`)
+
+A reaction is put together from blocks instead of being typed or picked from two fixed networks,
+and the campaign then runs on it. With two feeds and an inert, every reaction that can happen in
+the bed is one of five shapes:
+
+| Block | Pattern | In words | Example |
+|---|---|---|---|
+| Join | R1 + R2 → P | two species become one | A + B → C, X + B → C |
+| Change | R1 → P | one species rearranges | A → D, X → C |
+| Double | 2 R1 → P | two of the same species join | 2 A → D |
+| Break up | R1 → P + Q | one species splits and sets Q free | C → D + B |
+| Swap | R1 + R2 → P + Q | two species react and set Q free | X + A → C + B |
+
+The names are fixed, so nothing is typed and every part of the twin knows what a species is: **A, B**
+the feeds, **C** the wanted product, **D, E, F, …** unwanted products, **X, Y, Z, …** intermediates,
+I the inert. Each block has three switches: *what it gives* (the wanted product, a new unwanted
+product, a new intermediate, or a species already there, as a second route to it), *reversible*,
+and for an intermediate whether it *reaches the outlet* (the GC sees it) or reacts away in the bed.
+The page offers the blocks that fit the network as it stands with one click (an open intermediate
+is finished first), and a three-step form builds any other one from the species present, so every
+possible reaction of the species is reachable. At most 8 blocks.
+
+**What the physics checks** (nothing here is fitted):
+
+- **Mass balance.** A is one A-unit, B one B-unit. A new species gets its composition from the
+  block that makes it (A + B → X makes X = AB; X + B → C makes C = AB₂); any other block that
+  touches it must agree, or it is refused with both blocks named (*"Block 2 (A → C) does not
+  balance: C is AB (set by block 1, A + B → C), but this block would make A"*).
+- **Reachability.** A block whose reactant is neither fed nor made can never run; an intermediate
+  nothing uses is not an intermediate; a network without C is unfinished. Each is said in plain
+  words, and the network cannot be used until it is complete.
+- **Thermodynamic consistency.** Every species carries a (placeholder) enthalpy and entropy of
+  formation, set by the block that first makes it (default by the change in the number of
+  molecules: joining gives off 100 kJ/mol, breaking up takes it; both can be typed). The heat and
+  the equilibrium constant of every other block follow from Hess's law, so two routes to the same
+  species cannot disagree; a typed heat that Hess's law overrules is reported.
+- **Hidden intermediates.** An intermediate that does not reach the outlet is used up as fast as
+  it is made (pseudo-steady state). When exactly one one-way block uses it up, and the blocks that
+  make it are one-way, the steps are exactly one overall reaction running at the rate of the step
+  that makes it (A + B → X, X + B → C becomes A + 2 B → C with r = k P_A P_B; a species set
+  free and taken up again cancels). The advisor works with that overall reaction and its GC columns
+  have no X. Otherwise the page says why the advisor needs X at the outlet.
+
+**One network, both engines.** `to_mechanism(net)` gives the network to the mechanism builder
+(section 3.13: predict, fit and rank with any rate-law type; a hidden intermediate is a gas the GC
+does not see; formulas come from the mass balance). `to_system(net)` gives it to the advisor as a
+reactor model: species A, B, C, the unwanted products, the intermediates the GC sees, I; power-law
+rates; the block kinetics (placeholders, by what the block does, all editable) as the virtual
+reactor's hidden truth, with the same mild site blocking the model does not have as the built-in
+systems. A network that is exactly one of the two built-in ones uses the built-in system, with its
+v7 network repair.
+
+**Checked** (`python test_blocks.py`, 46 checks, about 20 s):
+
+- the advisor's reactor model and the mechanism builder give the same outlet for a block network
+  (four networks, three set points: largest difference below 10⁻⁶ mol-%);
+- the overall reaction through a hidden intermediate equals the explicit two steps when the
+  intermediate is used up 10⁴ times faster than made (0.0007 mol-%);
+- the built-in simple and complex networks written as blocks are the built-in systems (same
+  species, kinetics and heats; outlet identical);
+- on the page: a block-built reaction becomes the campaign's chemistry, the screening runs are made
+  on its virtual reactor, and *Get advice* returns the next run, a card per reaction with its
+  activation energy and the parity of every GC column (about 4 s).
+
+One trial each (seed 1, the 5 screening runs and 6 runs of the advisor; true profit per hour): on
+*A + B → X, X + B → C, A → D* with X seen by the GC the best screening run made −9.8 and the
+advisor's sixth run +1.9; with X hidden (the advisor working with A + 2 B → C) −6.6 and +2.9.
+Two campaigns show that it runs, not how good it is: there is no benchmark of block-built networks yet.
+
+**Limits.** v7's check and repair of the network works with the two built-in networks only; a
+block-built network is taken as given (the page says so). The advisor uses power-law rates and its
+site-blocking ladder for every block, whatever rate-law type the block has for the mechanism
+builder. A hidden intermediate with two ways on, or a reversible step around it, needs the GC to
+see it. Two feeds, fixed names, placeholder thermodynamics and kinetics. The reaction finder
+(section 3.9) still knows only the species A to E; for other species the mechanism builder reads the
+runs.
+
 ## 4. Using the advisor
 
 ### 4.1 The web interface (`reactor_ui.py`)
@@ -726,7 +808,9 @@ own machine (Python's own `http.server`; nothing is installed, nothing leaves th
 
 | Part of the page | What it does |
 |---|---|
-| **Campaign** (left) | chemistry (the reactions written out), catalyst mass and BET area, largest change per run, safety ranges and fixed knobs, **product spec and budget** (minimum selectivity, maximum adiabatic temperature rise, runs you can still afford), cost per run and operating hours, prices, the virtual-reactor seed and catalyst ageing (% per day). Settings are all-or-nothing: a rejected value changes nothing. |
+| **Steps** (top) | the four steps with what is done: build the reaction, add runs, get advice, see what was learned; each jumps to its part of the page. |
+| **Your reaction** | the reaction built from blocks (section 3.14): a diagram of the network, the blocks with a sentence each, *Add a block* (one-click blocks that fit, or *Build a block yourself*: what reacts, what it gives, reversible, sets free), the species with *reaches the outlet* for intermediates and a disposal cost, the checks (mass balance, to-do list), what the advisor will work with, *Use this reaction for the campaign* and *Compare rate laws in the Mechanism builder*. Six ready-made reactions, among them the two built-in networks. |
+| **Campaign** (left) | the reaction in use (the reactions written out), catalyst mass and BET area, largest change per run, safety ranges and fixed knobs, **product spec and budget** (minimum selectivity, maximum adiabatic temperature rise, runs you can still afford), cost per run and operating hours, prices, the virtual-reactor seed and catalyst ageing (% per day). Settings are all-or-nothing: a rejected value changes nothing. |
 | **What to run next** | the five set points as tiles with the change from the last run, expected profit with a likely range, why this run; *where this is heading* (predicted best settings, how many runs away); *is another run worth it?* (in money when a cost per run is given); *if you must run the plant today*; the probability of meeting the spec, and the mode (improve, walk toward the best, check, stay, recover). Buttons: get advice, run it on the virtual reactor, simulate 5 days, download `next_run.csv`. |
 | **Your runs** | type a run (set points in °C, bar, mL/min; GC as % or fractions; catalyst mass per run; hours on stream), edit or delete rows, import / export the CSV log, load the 5 screening runs on the virtual reactor. Conversion, selectivity, profit and the adiabatic temperature rise are worked out from the GC with the inert as internal standard. A set point repeated later in the log is what lets the model see catalyst drift. |
 | **What the model learned** | a card per reaction (activation energy with its likely range, how much faster per +10 °C), the plain-English notes (including product inhibition and catalyst ageing when the data show them), the Arrhenius plot with the uncertainty band, every GC number against the model. On the virtual reactor the true chemistry is drawn too; on a real one it is not known and not shown. |
@@ -806,6 +890,7 @@ Options: `--seeds 5` (quicker), `--workers N` (benchmark processes, default
 | `smart/advisor.py` | the advisor (`SmartAdvisor`: fit, plan, receding-horizon planner with specs and recover mode, the v4 greedy rule; v7: `revise=True`, the check and repair of the reaction network after every run, `_revise`, with its plain-word log `revisions`), the virtual reactor with inhibition, GC noise and catalyst ageing, profit and KPIs from a GC reading, the rules-of-thumb / plain-BO / random-walk / neural-network-alone (`NNOnlyPolicy`) policies, campaigns, true optima for scoring (`smart/optima.json`) |
 | `smart/committee.py` | v6: the committee correction (no correction / GP / neural-network ensemble), stacking weights from held-out prediction, mixture mean and spread including the members' disagreement; all networks of all folds trained in one vectorised L-BFGS (`BatchMLP`). v7: the fourth member `direct` (`ProfitEnsemble`, a neural-network ensemble on the knobs alone), `correction="hybrid"`, any subset of members (`members=`) for the ablations |
 | `smart/discovery.py` | v7: the reaction finder. Reactions as text (with plain-word errors), any network as a fixed-bed reactor model, fit and BIC ranking (`fit_network`, `rank_candidates`), the reaction library enumerated from the atom balance with a placeholder species table (`reaction_library`), the automatic search (`discover`), one step of it for the advisor's repair (`one_step_revision`), the misfit check (`misfit`), the run that tells two networks apart (`discriminating_run`), reading and writing run logs |
+| `smart/blocks.py` | the building blocks: five block shapes over fixed names, the mass balance, reachability and Hess's-law checks (`check`), ready-made suggestions (`suggestions`), a network as a mechanism (`to_mechanism`) and as the advisor's reactor model with hidden intermediates as overall reactions (`to_system`), presets (`PRESETS`) |
 | `smart/mechanisms.py` | the mechanism builder: reactions with a rate-law type each (`MECHANISMS`), free species names, gas-phase and adsorbed intermediates, element and site balances, the bed with surface coverages solved at every point (`Mechanism.simulate`, `coverages`), two-stage fit and BIC ranking (`fit`, `rank`), rate analysis (`analyse`), the discriminating run (`discriminating_run`), templates (`TEMPLATES`) |
 | `smart/pretrain.py` | pre-training small networks on simulations of a mechanism (from its priors or from a fit) and fine-tuning them on real runs (`synthetic_runs`, `WarmStartNet`) |
 | `make_mechanism_example.py`, `mechanism_nn_study.py` | the builder's example logs and candidate mechanisms (`examples/mechanisms/`); the study of how to teach networks a new reaction (`results/mechanism_nn_study.csv`) |
@@ -1186,6 +1271,7 @@ profit objective and 20 seeds.
 | `discover_reactions.py` | v7 | the reaction finder on the command line |
 | `make_discovery_example.py`, `examples/discovery/` | v7 | builds the 7 example data files, the 4 candidate networks, `WORKED_EXAMPLE.md` and `finder_results.json` |
 | `make_finder_showcase.py`, `finder_showcase_sheet.py`, `examples/discovery/showcase/` | v7 | the showcase: 8 theoretical cases, what the finder returned (good or bad), the data sheet `finder_showcase.xlsx` |
+| `smart/blocks.py`, `test_blocks.py` | v7+ | the building blocks (section 3.14), 46 checks |
 | `smart/mechanisms.py`, `smart/pretrain.py`, `make_mechanism_example.py`, `examples/mechanisms/`, `mechanism_nn_study.py`, `test_mechanisms.py` | v7+ | the mechanism builder, network pre-training, example logs and candidates, the network study, 50 checks |
 | `docs/mechanisms-physics-and-neural-networks.md` | docs | the workflow, where the physics is, the mechanisms for this reactor, neural networks for new reactions, small vs big networks, a 10-minute demo |
 | `reactor_ui.py`, `ui/` (`index.html`, `app.css`, `app.js`) | v4, v7 | the web interface (v7: reaction finder, v7 advisor, trade-off panel, mechanism builder) |
@@ -1210,6 +1296,7 @@ profit objective and 20 seeds.
 | `python test_reactor_ui.py` | 56 | ~5 min | the web server's campaign logic: validation messages, °C/K, GC in %, cold runs, export/import round trip, settings all-or-nothing, fixed knobs and step limits honoured, virtual reactor uses the table's catalyst mass, one fit at a time, a change during a fit discards it, the advisor version is validated and v6 explains its committee weights; v7: the network box (shown only for v7; the given network kept when it explains the data); the trade-off curve (changes nothing by itself; *Aim here* sets the minimum selectivity and asks for advice again); the reaction finder (7 example files and 4 candidates, downloads, ranks the true network first on the 8-run campaign and says it matches the answer file, rate constants and parity chart, the next run within one step, a running search stopped at once) |
 | `python test_discovery.py` | 81 | ~8 min | reactions as text and plain-word errors; atom balance and the species table; the library (12 balanced reactions, no duplicates); the fast integrator within 2·10⁻³ of LSODA; zero-order rates; the example files re-calculated from their reactions, from rate laws written out by hand, and the hand calculation of `WORKED_EXAMPLE.md`; reading run logs; ranking truth > close > similar > far on the complex files and fitted constants close to the truth; ties reported as undecided; the discriminating run (inside the box, within one step); the misfit check and its one-bad-run test; one-step repair; the automatic search on the mystery file, from each wrong candidate, on the short campaign and on the zero-order file; the time limit; the command line. `--quick` skips the searches; `--thorough` adds one hard search |
 | `python test_pareto.py` | 58 | ~1 min | the non-dominated filter; on a fitted advisor: the curve takes under 10 s and leaves the advisor unchanged, is sorted and non-dominated, stays inside the box with enough flow, has its markers (no balanced point on a straight curve), agrees with the advisor's own plan, and no other setting beats it by more than 5 % of its top profit; safety ranges and fixed knobs; the no-profit and no-trade-off cases; `spec_for_point`; the true curve and the comparison with it; v6 and the simple reactor |
+| `python test_blocks.py` | 46 | ~20 s | names and roles, plain-word errors; mass balance from the blocks, reachability, loose intermediates, Hess's law over two routes; the advisor's reactor model = the mechanism builder on four networks; a hidden intermediate as one overall reaction against the explicit steps, chains and carriers; the built-in networks as blocks = the built-in systems; every suggestion can be added; the page's server calls: check, use, virtual runs, advice on a block-built reaction, the refusals |
 | `python test_mechanisms.py` | 50 | ~2 min | reading reactions and plain-word errors, templates round-trip; element balance from formulas, site balance; elements conserved through the bed (gas, surface and redox mechanisms), coverages add to one; limits: weak adsorption LH = power law, elementary steps with fast adsorption = the LH rate law; degree of rate control adds to one and finds the slow step, adsorption quasi-equilibrated; the page's server calls; ranking on the consecutive example (truth first, within the noise, wrong ones rejected, Ea recovered), the next run inside the range of the runs |
 | `python test_bo.py` | 29 | ~5 min | likelihood gradients, match with scikit-learn, ARD, posterior sampling, every v2 strategy runs, GP + EI converges on a toy problem |
 
@@ -1238,9 +1325,10 @@ Where the plan presented at the mid-term (17 October 2026) stands, and what come
 2. **Your own chemistry** (largely done in v7). The reaction finder ranks networks typed on the
    page and proposes the run that tells the top two apart (section 3.9), and the v7 advisor repairs
    its network during a campaign (section 3.8). The mechanism builder (section 3.13) adds rate-law
-   types, any species and intermediate steps on the surface. Still open: starting a campaign on the
-   page from a typed network or a builder mechanism rather than a built-in one, and a step that
-   removes a reaction that does no harm (pruning), which the repair lacks.
+   types, any species and intermediate steps on the surface, and the building blocks (section 3.14)
+   start a campaign on the page from a reaction the user built. Still open: the network repair on
+   a block-built reaction, rate laws other than power laws in the advisor, a benchmark of block-built
+   networks, and a step that removes a reaction that does no harm (pruning), which the repair lacks.
 3. **Blind test against a chemist** (open). Same reactor, same run budget, judged blind on profit
    and runs used: the fair version of the rules-of-thumb comparison.
 4. **Profit vs selectivity** (done in v7 as an optional panel, section 3.10). Still open: handing

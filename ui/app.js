@@ -55,15 +55,6 @@ const knobDec = (i) => S.meta.dec[i];
 // ------------------------------------------------------------------ setup rail
 function renderSetup() {
   const st = S.settings, m = S.meta;
-  const cc = $("chem-choice");
-  cc.innerHTML = "";
-  for (const key of Object.keys(m.reactions)) {
-    const lines = m.reactions[key].map((r) => `${r.eq}  <span class="role">(${r.role})</span>`).join("<br>");
-    cc.append(el("label", { class: "chem-opt" },
-      el("input", { type: "radio", name: "system", value: key, ...(key === st.system ? { checked: "" } : {}) }),
-      el("b", {}, key === "simple" ? "Simple: two reactions" : "Complex: three reactions"),
-      el("small", { html: lines })));
-  }
   $("s-wcat").value = st.wcat; $("s-aspec").value = st.a_spec;
   ["P", "VA", "VB", "VI", "T"].forEach((k, i) => { $("s-step-" + k).value = st.max_step[i]; });
   $("s-cost").value = st.trial_cost ?? ""; $("s-hours").value = st.hours; $("s-seed").value = st.seed;
@@ -87,12 +78,10 @@ function renderSetup() {
   for (const [k, lab] of Object.entries(m.price_labels)) {
     P.append(el("label", {}, lab, el("input", { type: "number", id: "s-price-" + k, step: "any", value: st.prices[k] })));
   }
-  $("chem-badge").textContent = st.system;
 }
 
 async function applySettings() {
   const body = {
-    system: document.querySelector('input[name="system"]:checked').value,
     wcat: +$("s-wcat").value, a_spec: +$("s-aspec").value,
     max_step: ["P", "VA", "VB", "VI", "T"].map((k) => +$("s-step-" + k).value),
     lo: [0, 1, 2, 3, 4].map((i) => +$("s-lo-" + i).value), hi: [0, 1, 2, 3, 4].map((i) => +$("s-hi-" + i).value),
@@ -762,7 +751,7 @@ function renderAll() {
   if (sj !== renderedSettings) { renderSetup(); renderedSettings = sj; }        // keeps what is being typed otherwise
   const pj = JSON.stringify(S.meta.species);
   if (pj !== renderedSpecies) { runInputs(); closeForm(); renderedSpecies = pj; }
-  $("chem-badge").textContent = S.settings.system;
+  renderChem(); rxSync(); renderSteps();
   renderRuns(); renderAdvice(); renderTradeoff(); renderLearned(); renderExplore();
   const best = S.best_idx === null ? null : S.runs[S.best_idx].profit;
   $("status").textContent = S.n === 0 ? "no runs yet" : `${S.n} run${S.n > 1 ? "s" : ""} · best ${fmt(best, 1)} / h` + (A ? " · advice ready" : "");
@@ -773,6 +762,7 @@ function renderAll() {
     if (S.analysis_ready) { try { A = (await api("/api/analysis")).analysis; } catch (e) { A = null; } }
     renderAll();
   } catch (e) { $("status").textContent = "cannot reach the server: " + e.message; }
+  rxInit();
   finderInit();
   builderInit();
 })();
@@ -1073,4 +1063,284 @@ async function builderInit() {
   $("b-rank").addEventListener("click", bRank);
   $("b-stop").addEventListener("click", async () => { try { bRenderJob((await api("/api/mech/stop", {})).job); } catch (e) { setMsg("b-rank-msg", e.message, "err"); } });
   bKnobs(); bRender(); bRenderSaved();
+}
+
+// ------------------------------------------------------------------ your reaction: building blocks (smart/blocks.py)
+const RX = { lib: null, net: null, chk: null, synced: null, pick: [], gives: "wanted", existing: "", rel: "", rev: false, outlet: true, open: null, more: {} };
+const rxClone = (o) => JSON.parse(JSON.stringify(o));
+const rxCore = (n) => JSON.stringify([n.blocks, n.species]);
+const rxEq = (reacts, gives, rel, rev) => {
+  const side = (a) => { const c = {}; a.forEach((x) => { c[x] = (c[x] || 0) + 1; }); return Object.entries(c).map(([k, v]) => (v > 1 ? v + " " : "") + k).join(" + "); };
+  return `${side(reacts) || "…"} ${rev ? "⇌" : "→"} ${side([gives].concat(rel ? [rel] : [])) || "…"}`;
+};
+function rxInUse() { return !!(S && RX.net && rxCore(RX.net) === rxCore(S.meta.network)); }
+
+async function rxSet(net, okText) {
+  try {
+    const c = (await api("/api/blocks/check", { network: net })).check;
+    RX.chk = c; RX.net = c.network;
+    setMsg("rx-msg", okText || "", okText ? "ok" : undefined);
+    rxRender();
+    return true;
+  } catch (e) { setMsg("rx-msg", e.message, "err"); return false; }
+}
+function rxTidy(net) {            // drop the switches of species no block gives any more
+  const made = new Set(net.blocks.map((b) => b.gives));
+  for (const k of Object.keys(net.species || {})) if (!made.has(k)) delete net.species[k];
+  return net;
+}
+
+// ---- the diagram: species in columns by how many steps they are from the feeds, one junction per block
+function rxDiagram(c) {
+  if (!c.blocks.length) return `<p class="hint rx-empty-fig">The diagram appears with the first block.</p>`;
+  const depth = { A: 0, B: 0 };
+  let moved = true;
+  while (moved) {
+    moved = false;
+    for (const b of c.blocks) if (!(b.gives in depth) && b.reacts.every((s) => s in depth)) { depth[b.gives] = Math.max(...b.reacts.map((s) => depth[s])) + 1; moved = true; }
+  }
+  const names = c.species.map((s) => s.name).filter((n) => n in depth);
+  const cols = [];
+  names.forEach((n) => { (cols[depth[n]] = cols[depth[n]] || []).push(n); });
+  const nCol = cols.length, NW = 62, NH = 38, GY = 62;
+  const W = Math.max(560, 170 * (nCol - 1) + 2 * NW + 120), maxRows = Math.max(...cols.map((a) => (a || []).length));
+  const H = Math.max(170, GY * maxRows + 56);
+  const pos = {};
+  const place = (arr, d) => arr.forEach((n, k) => { pos[n] = { x: 70 + d * ((W - 140) / Math.max(nCol - 1, 1)), y: H / 2 + (k - (arr.length - 1) / 2) * GY }; });
+  place(cols[0], 0);
+  for (let d = 1; d < nCol; d++) {              // order a column by where its makers sit, to keep lines from crossing
+    const score = (n) => { const b = c.blocks.find((q) => q.gives === n && q.reacts.every((s) => pos[s])); return b ? b.reacts.reduce((a, s) => a + pos[s].y, 0) / b.reacts.length : H / 2; };
+    place((cols[d] || []).slice().sort((a, b) => score(a) - score(b)), d);
+  }
+  const role = Object.fromEntries(c.species.map((s) => [s.name, s]));
+  let edges = "", nodes = "";
+  const taken = [];
+  c.blocks.forEach((b) => {
+    if (!b.runs || !pos[b.gives]) return;
+    const R = [...new Set(b.reacts)], P = pos[b.gives];
+    const rx = Math.max(...R.map((s) => pos[s].x)), ry = R.reduce((a, s) => a + pos[s].y, 0) / R.length;
+    let jx = (rx + P.x) / 2, jy = (ry + P.y) / 2;
+    if (Math.abs(P.x - rx) < 1) jx = rx + 92;                               // same column: bow out to the right
+    else if (P.x < rx) { jx = (rx + P.x) / 2; jy = Math.max(ry, P.y) + 46; }  // back toward the feeds: go below
+    while (taken.some((t) => Math.abs(t[0] - jx) < 26 && Math.abs(t[1] - jy) < 22)) jy += 24;
+    taken.push([jx, jy]);
+    const cls = `rx-edge ${role[b.gives].role}`;
+    for (const s of R) {
+      const p = pos[s], x1 = p.x + (jx >= p.x ? NW / 2 : -NW / 2), mx = (x1 + jx) / 2;
+      edges += `<path class="${cls}" d="M${x1} ${p.y} C${mx} ${p.y} ${mx} ${jy} ${jx} ${jy}"/>`;
+      if (b.reacts.filter((q) => q === s).length === 2) edges += `<text class="rx-two" x="${x1 + (jx >= p.x ? 8 : -8)}" y="${p.y - 6}" text-anchor="middle">2</text>`;
+    }
+    const x2 = P.x + (jx <= P.x ? -NW / 2 - 3 : NW / 2 + 3), mx2 = (jx + x2) / 2;
+    edges += `<path class="${cls}" marker-end="url(#rx-arrow)" ${b.reversible ? 'marker-start="url(#rx-arrow-back)"' : ""} d="M${jx} ${jy} C${mx2} ${jy} ${mx2} ${P.y} ${x2} ${P.y}"/>`;
+    if (b.releases && pos[b.releases]) {
+      const q = pos[b.releases], below = Math.max(jy, q.y) + 44;
+      edges += `<path class="rx-edge free" marker-end="url(#rx-arrow)" d="M${jx} ${jy} Q${(jx + q.x) / 2} ${below} ${q.x + (jx >= q.x ? NW / 2 + 3 : -NW / 2 - 3)} ${q.y + 6}"/>`;
+    }
+    edges += `<circle class="rx-junction" cx="${jx}" cy="${jy}" r="10"/><text class="rx-jn" x="${jx}" y="${jy + 4}" text-anchor="middle">${b.n}</text>`;
+  });
+  for (const n of names) {
+    const p = pos[n], s = role[n];
+    nodes += `<g class="rx-node ${s.role}${s.outlet ? "" : " hidden-x"}"><rect x="${p.x - NW / 2}" y="${p.y - NH / 2}" width="${NW}" height="${NH}" rx="9"/>`
+      + `<text class="rx-name" x="${p.x}" y="${p.y + (s.role === "feed" ? 5 : 1)}" text-anchor="middle">${n}</text>`
+      + (s.role === "feed" ? "" : `<text class="rx-formula" x="${p.x}" y="${p.y + 14}" text-anchor="middle">${s.formula}</text>`) + `</g>`;
+  }
+  const lowest = Math.max(H, ...taken.map((t) => t[1] + 60));
+  return `<svg viewBox="0 0 ${W} ${lowest}" preserveAspectRatio="xMidYMid meet"><defs>`
+    + `<marker id="rx-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z"/></marker>`
+    + `<marker id="rx-arrow-back" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z"/></marker>`
+    + `</defs>${edges}${nodes}</svg>`;
+}
+
+function rxRender() {
+  const c = RX.chk; if (!c || !S) return;
+  const net = RX.net, inUse = rxInUse();
+  // ---- head
+  const pill = $("rx-state");
+  pill.textContent = inUse ? "in use by the campaign" : c.ready ? "changed · not in use yet" : "not finished";
+  pill.className = "pill " + (inUse ? "yes" : "no");
+  $("rx-line").textContent = (inUse ? "" : "In use now: ") + S.meta.cards.map((r) => r.eq).join("   ·   ");
+  if (RX.open === null) RX.open = S.n === 0;
+  $("rx-body").hidden = !RX.open;
+  $("rx-toggle").textContent = RX.open ? "Hide the builder" : "Change the reaction";
+  $("rx-toggle").setAttribute("aria-expanded", RX.open ? "true" : "false");
+  // ---- diagram and problems
+  $("rx-diagram").innerHTML = rxDiagram(c);
+  const pr = $("rx-problems"); pr.innerHTML = "";
+  c.errors.forEach((t) => pr.append(el("p", { class: "rx-note bad" }, t)));
+  c.todo.forEach((t) => pr.append(el("p", { class: "rx-note todo" }, "To do: " + t)));
+  c.notes.forEach((t) => pr.append(el("p", { class: "rx-note" }, t)));
+  if (c.ready) pr.append(el("p", { class: "rx-note good" }, "✓ Mass balance closed (" + c.balance.join(", ") + "); every block can run; heats of reaction consistent over every route."));
+  // ---- the blocks
+  const bl = $("rx-blocks"); bl.innerHTML = "";
+  if (!c.blocks.length) bl.append(el("p", { class: "hint" }, "No blocks yet. Pick one on the right."));
+  c.blocks.forEach((b, i) => {
+    const kind = b.card.role.split(",")[0];
+    const head = el("div", { class: "rx-block-head" }, el("span", { class: "rx-n" }, String(b.n)), el("span", { class: "eq mono" }, b.equation),
+      el("span", { class: "pill" }, b.card.name),
+      el("button", { class: "row-btn", type: "button", title: "remove this block", "aria-label": `remove block ${b.n}`, onclick: () => { const n2 = rxClone(net); n2.blocks.splice(i, 1); rxSet(rxTidy(n2), `Removed block ${b.n}.`); } }, "✕"));
+    const num = (key, label, unit, val, hint, off) => el("label", {}, label + " ", el("span", { class: "unit" }, unit),
+      el("input", { type: "number", step: "any", value: val ?? "", placeholder: hint || "", ...(off ? { disabled: "" } : {}), "aria-label": `${label} of block ${b.n}`,
+        onchange: (ev) => { const n2 = rxClone(net); n2.blocks[i][key] = ev.target.value === "" ? null : +ev.target.value; rxSet(n2); } }));
+    const rate = el("select", { "aria-label": `rate law of block ${b.n} in the mechanism builder`, onchange: (ev) => { const n2 = rxClone(net); n2.blocks[i].rate = ev.target.value; rxSet(n2); } },
+      ...RX.lib.rate_types.map((t) => el("option", { value: t.key }, t.label)));
+    rate.value = b.rate;
+    const more = el("details", { class: "rx-more", ...(RX.more[i] ? { open: "" } : {}), ontoggle: (ev) => { RX.more[i] = ev.target.open; } },
+      el("summary", {}, "Numbers and rate law"),
+      el("p", { class: "mono src" }, b.rate_law),
+      b.runs ? el("div", { class: "rx-nums" },
+        num("k", "Speed: k at 300 °C", "per g", b.k ?? b.k_used, ""),
+        num("Ea", "Activation energy", "kJ/mol", b.Ea ?? b.Ea_used, ""),
+        num("dH", "Heat of reaction", "kJ/mol", b.dH_kJ, "", !b.thermo_free)) : null,
+      b.runs ? el("p", { class: "hint" }, "Placeholders: they are the hidden truth of the virtual reactor, never told to the advisor. "
+        + (b.thermo_free ? "" : "The heat follows from the other blocks (Hess's law). ")
+        + (b.K_300C !== null && b.K_300C !== undefined ? `Equilibrium constant at 300 °C: ${Number(b.K_300C).toPrecision(3)}.` : "")) : null,
+      el("label", { class: "rx-inline" }, "Rate law when fitted in the Mechanism builder ", rate));
+    bl.append(el("div", { class: "rx-block " + (b.runs ? kind.replace(/ .*/, "") : "stuck") },
+      head, el("p", { class: "rx-sent" }, b.sentence || "This block cannot run yet (see above)."),
+      el("label", { class: "rx-switch" }, el("input", { type: "checkbox", ...(b.reversible ? { checked: "" } : {}), "aria-label": `block ${b.n} is reversible`,
+        onchange: (ev) => { const n2 = rxClone(net); n2.blocks[i].reversible = ev.target.checked; rxSet(n2); } }), "Reversible (runs both ways, stops at equilibrium)"),
+      more));
+  });
+  // ---- ready-made blocks
+  const sg = $("rx-suggest"); sg.innerHTML = "";
+  const full = c.blocks.length >= RX.lib.max_blocks;
+  $("rx-suggest-lead").textContent = full ? `That is the most blocks a campaign can pin down (${RX.lib.max_blocks}).`
+    : c.suggestions.length ? "One click adds a block that fits your reaction as it stands:" : "";
+  if (!full) c.suggestions.forEach((sgn) => sg.append(el("button", { type: "button", class: "rx-sug", onclick: () => {
+    const n2 = rxClone(net); n2.blocks.push({ reacts: sgn.reacts, gives: sgn.gives, releases: sgn.releases, reversible: false }); rxSet(n2, `Added ${sgn.equation}.`);
+  } }, el("span", { class: "mono" }, sgn.equation), el("small", {}, sgn.why))));
+  rxComposer();
+  // ---- species
+  const T = $("rx-species");
+  T.querySelector("thead").innerHTML = "<tr><th class='first'>Species</th><th class='first'>What it is</th><th class='first'>At the outlet?</th><th title='what it costs to get rid of one mmol that leaves the reactor'>Disposal cost / mmol</th></tr>";
+  const tb = T.querySelector("tbody"); tb.innerHTML = "";
+  c.species.forEach((sp) => {
+    const out = sp.role === "intermediate"
+      ? el("label", { class: "rx-switch" }, el("input", { type: "checkbox", ...(sp.outlet ? { checked: "" } : {}), "aria-label": `${sp.name} reaches the outlet`,
+        onchange: (ev) => { const n2 = rxClone(net); n2.species[sp.name] = { ...(n2.species[sp.name] || {}), outlet: ev.target.checked }; rxSet(n2); } }), sp.outlet ? "yes, the GC sees it" : "no, it reacts away")
+      : sp.role === "feed" ? "what is left over" : "yes";
+    const cost = sp.disposal === null || sp.disposal === undefined ? "–"
+      : el("input", { type: "number", step: "any", min: "0", value: sp.disposal, "aria-label": `disposal cost of ${sp.name}`,
+        onchange: (ev) => { const n2 = rxClone(net); n2.species[sp.name] = { ...(n2.species[sp.name] || {}), disposal: +ev.target.value }; rxSet(n2); } });
+    tb.append(el("tr", {}, el("td", { class: "first" }, el("span", { class: `rx-chip ${sp.role}${sp.outlet ? "" : " hidden-x"}` }, sp.name)),
+      el("td", { class: "first" }, sp.role === "intermediate" ? "intermediate" : sp.words, sp.role === "feed" ? null : el("small", { class: "rx-made" }, `made of ${sp.formula}`)),
+      el("td", { class: "first" }, out), el("td", { class: "num" }, cost)));
+  });
+  // ---- what the advisor does with it
+  const av = $("rx-advisor"); av.innerHTML = "";
+  let can = false;
+  if (!c.ready) av.append(el("p", { class: "hint" }, "Finish the reaction (see 'To do' above) to use it."));
+  else if (c.advisor && c.advisor.ok) {
+    can = true;
+    av.append(el("p", {}, el("b", {}, "The advisor will work with: "), el("span", { class: "mono" }, c.advisor.reactions.map((r) => r.eq).join("   ·   ")),
+      el("span", { class: "hint" }, `  (GC columns: ${c.advisor.species.join(", ")})`)));
+    c.advisor.lumped.concat(c.advisor.notes).forEach((t) => av.append(el("p", { class: "rx-note" }, t)));
+  } else if (c.advisor) av.append(el("p", { class: "rx-note todo" }, c.advisor.why));
+  $("rx-use").disabled = !can || inUse;
+  $("rx-use").textContent = inUse ? "This reaction is in use" : "Use this reaction for the campaign";
+  $("rx-to-builder").disabled = !c.ready;
+  renderSteps();
+}
+
+function rxComposer() {
+  const c = RX.chk, have = c.species.map((s) => s.name);
+  RX.pick = RX.pick.filter((s) => have.includes(s));
+  const pk = $("rx-pick"); pk.innerHTML = "";
+  c.species.forEach((sp) => {
+    const n = RX.pick.filter((s) => s === sp.name).length;
+    pk.append(el("button", { type: "button", class: `rx-chip pick ${sp.role}${sp.outlet ? "" : " hidden-x"}${n ? " on" : ""}`, "aria-pressed": n ? "true" : "false", title: sp.words,
+      onclick: () => {
+        if (n === 0 && RX.pick.length < 2) RX.pick.push(sp.name);
+        else if (n === 1 && RX.pick.length < 2) RX.pick.push(sp.name);
+        else RX.pick = RX.pick.filter((s) => s !== sp.name);
+        rxComposer();
+      } }, sp.name, n === 2 ? el("small", {}, "×2") : null));
+  });
+  const nx = c.next, gv = $("rx-gives"); gv.innerHTML = "";
+  const others = c.species.filter((s) => s.role !== "feed" && !RX.pick.includes(s.name)).map((s) => s.name);
+  const opts = [["wanted", "The product you want", "C", !RX.pick.includes("C")],
+    ["unwanted", "An unwanted product", nx.unwanted ? `new: ${nx.unwanted}` : "no names left", !!nx.unwanted],
+    ["intermediate", "An intermediate", nx.intermediate ? `new: ${nx.intermediate}` : "no names left", !!nx.intermediate],
+    ["existing", "A species already there", "a second route to it", others.length > 0]];
+  if (!opts.find((o) => o[0] === RX.gives)[3]) RX.gives = opts.find((o) => o[3])[0];
+  opts.forEach(([key, label, sub, ok]) => gv.append(el("label", { class: "rx-give" + (RX.gives === key ? " on" : "") + (ok ? "" : " off") },
+    el("input", { type: "radio", name: "rx-gives", value: key, ...(RX.gives === key ? { checked: "" } : {}), ...(ok ? {} : { disabled: "" }), onchange: () => { RX.gives = key; rxComposer(); } }),
+    el("b", {}, label), el("small", {}, sub))));
+  if (RX.gives === "existing") {
+    if (!others.includes(RX.existing)) RX.existing = others[0] || "";
+    const sel = el("select", { "aria-label": "species already there", onchange: (ev) => { RX.existing = ev.target.value; rxComposer(); } }, ...others.map((s) => el("option", { value: s }, s)));
+    sel.value = RX.existing; gv.append(sel);
+  }
+  const gives = RX.gives === "wanted" ? "C" : RX.gives === "unwanted" ? nx.unwanted : RX.gives === "intermediate" ? nx.intermediate : RX.existing;
+  const rel = $("rx-rel"); rel.innerHTML = "";
+  rel.append(el("option", { value: "" }, "nothing"));
+  have.filter((s) => !RX.pick.includes(s) && s !== gives).forEach((s) => rel.append(el("option", { value: s }, s)));
+  if (![...rel.options].some((o) => o.value === RX.rel)) RX.rel = "";
+  rel.value = RX.rel;
+  $("rx-rev").checked = RX.rev;
+  $("rx-outlet-wrap").hidden = RX.gives !== "intermediate";
+  $("rx-outlet").checked = RX.outlet;
+  $("rx-preview").textContent = RX.pick.length ? rxEq(RX.pick, gives || "…", RX.rel, RX.rev) : "pick what reacts";
+  $("rx-add-btn").disabled = !RX.pick.length || !gives || RX.chk.blocks.length >= RX.lib.max_blocks;
+  $("rx-add-btn").dataset.gives = gives || "";
+}
+
+function renderSteps() {
+  const t = (id, txt, done) => { $(id).textContent = txt; $(id).closest("li").classList.toggle("done", !!done); };
+  const dirty = RX.net && !rxInUse();
+  t("step-1", dirty ? "changed, not in use yet" : `${S.meta.cards.length} reaction${S.meta.cards.length > 1 ? "s" : ""} in use`, !dirty);
+  t("step-2", S.n ? `${S.n} run${S.n > 1 ? "s" : ""}` : "at least 3", S.n >= 3);
+  t("step-3", A ? "ready" : S.n >= 3 ? "press Get advice" : "", !!A);
+  t("step-4", A ? "below" : "", !!A);
+  const cur = dirty ? 1 : S.n < 3 ? 2 : !A ? 3 : 4;
+  document.querySelectorAll("#steps li").forEach((li, k) => li.classList.toggle("current", k + 1 === cur));
+}
+function renderChem() {
+  const ol = $("chem-summary"); ol.innerHTML = "";
+  S.meta.cards.forEach((r) => ol.append(el("li", {}, el("span", { class: "mono" }, r.eq), el("small", {}, r.role))));
+  $("chem-badge").textContent = S.settings.system === "custom" ? "your blocks" : S.settings.system;
+}
+function rxSync() {               // the campaign's reaction changed somewhere else: show it in the builder
+  const key = rxCore(S.meta.network);
+  if (!RX.lib || RX.synced === key) { if (RX.chk) rxRender(); return; }
+  RX.synced = key;
+  rxSet(rxClone(S.meta.network));
+}
+async function rxInit() {
+  try { RX.lib = await api("/api/blocks/library"); } catch (e) { setMsg("rx-msg", "the block builder is not available: " + e.message, "err"); return; }
+  const ps = $("rx-preset");
+  RX.lib.presets.forEach((p) => ps.append(el("option", { value: p.key }, p.name)));
+  ps.addEventListener("change", () => {
+    const p = RX.lib.presets.find((x) => x.key === ps.value); $("rx-preset-text").textContent = p ? p.about : "";
+    if (p) { RX.more = {}; rxSet(rxClone(p.network), `Loaded '${p.name}'.`); }
+  });
+  $("rx-empty").addEventListener("click", () => { ps.value = ""; $("rx-preset-text").textContent = ""; RX.more = {}; RX.pick = []; rxSet({ blocks: [], species: {} }); });
+  $("rx-toggle").addEventListener("click", () => { RX.open = !RX.open; rxRender(); });
+  $("chem-change").addEventListener("click", () => { RX.open = true; rxRender(); });
+  $("rx-rev").addEventListener("change", (ev) => { RX.rev = ev.target.checked; rxComposer(); });
+  $("rx-outlet").addEventListener("change", (ev) => { RX.outlet = ev.target.checked; });
+  $("rx-rel").addEventListener("change", (ev) => { RX.rel = ev.target.value; rxComposer(); });
+  $("rx-add-btn").addEventListener("click", async () => {
+    const gives = $("rx-add-btn").dataset.gives; if (!gives || !RX.pick.length) return;
+    const n2 = rxClone(RX.net);
+    n2.blocks.push({ reacts: RX.pick.slice(), gives, releases: RX.rel, reversible: RX.rev });
+    if (RX.gives === "intermediate" && !RX.outlet) n2.species[gives] = { ...(n2.species[gives] || {}), outlet: false };
+    const eq = rxEq(RX.pick, gives, RX.rel, RX.rev);
+    if (await rxSet(n2, `Added ${eq}.`)) { RX.pick = []; RX.rel = ""; RX.rev = false; RX.outlet = true; rxComposer(); }
+  });
+  $("rx-use").addEventListener("click", async () => {
+    try {
+      const out = await api("/api/blocks/use", { network: RX.net });
+      S = out.state; A = null; RX.chk = out.check; RX.net = out.check.network; RX.synced = rxCore(S.meta.network);
+      closeForm(); renderAll();
+      setMsg("rx-use-msg", "This reaction is now the chemistry of the campaign." + (S.n < 3 ? " Next: add runs below, or load the 5 screening runs on the virtual reactor." : " Press Get advice to fit it to your runs."), "ok");
+    } catch (e) { setMsg("rx-use-msg", e.message, "err"); }
+  });
+  $("rx-to-builder").addEventListener("click", () => {
+    if (!RX.chk || !RX.chk.mechanism) return;
+    bLoad({ ...RX.chk.mechanism, name: RX.net.name || "my reaction" });
+    setMsg("b-msg", "Loaded from your blocks. Change a rate-law type if you like, press Check, then save it to the list and fit it to runs.", "ok");
+    $("builder").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  if (S) rxSync();
 }
