@@ -42,6 +42,7 @@ from smart.advisor import SmartAdvisor, VirtualReactor, profit_from_gc, kpis_fro
 from smart.kinetics import HOURS_PER_RUN
 from smart import discovery as D
 from smart import mechanisms as M
+from smart import blocks as Bk
 from smart.pareto import tradeoff as pareto_tradeoff, spec_for_point
 
 UI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
@@ -115,7 +116,9 @@ def user_row(phys5):
 class Campaign:
     def __init__(self):
         self.lock = threading.Lock()
-        self.system = "complex"
+        self.system = "complex"                # "simple" / "complex" (built in) or "custom" (built from blocks)
+        self.custom = None                     # blocks.to_system(...) of the reaction in use, when it is not a built-in one
+        self.network = Bk.preset("complex")    # the blocks of the reaction in use (smart/blocks.py)
         self.wcat, self.a_spec = WCAT, A_SPEC
         self.max_step = MAX_STEP.astype(float).tolist()
         self.lo, self.hi = LOW.astype(float).tolist(), HIGH.astype(float).tolist()   # internal units (K)
@@ -145,17 +148,27 @@ class Campaign:
         self.rev += 1
 
     # ------------------------------------------------------------------ helpers
+    def _base(self):
+        return self.custom["system"] if self.system == "custom" else SYSTEMS[self.system]
+
     def S(self):
-        S = copy.deepcopy(SYSTEMS[self.system])
+        S = copy.deepcopy(self._base())
         S.prices.update(self.prices)
         return S
 
     def species(self):
-        return SYSTEMS[self.system].species
+        return self._base().species
+
+    def cards(self):
+        """Name, equation and role of every reaction of the chemistry in use."""
+        return self.custom["cards"] if self.system == "custom" else REACTIONS[self.system]
+
+    def chem_key(self):
+        return self.custom["key"] if self.system == "custom" else self.system
 
     def reactor(self, wcat=None):
         wcat = self.wcat if wcat is None else float(wcat)
-        key = (self.system, wcat, self.a_spec, self.seed, self.deactivation, tuple(sorted(self.prices.items())))
+        key = (self.chem_key(), wcat, self.a_spec, self.seed, self.deactivation, tuple(sorted(self.prices.items())))
         if self.vr is None or self.vr_key != key:
             self.vr = VirtualReactor(self.S(), seed=self.seed, wcat=wcat, a_spec=self.a_spec,
                                      deactivation=self.deactivation / 100.0 / 24.0)
@@ -205,7 +218,9 @@ class Campaign:
                           deactivation=self.deactivation, version=self.version),
             meta=dict(knobs=KNOB_KEYS, names=KNOB_NAMES, units=KNOB_UNITS, dec=KNOB_DEC,
                       box_lo=[LOW[0], LOW[1], LOW[2], LOW[3], rnd(C(LOW[4]), 2)], box_hi=[HIGH[0], HIGH[1], HIGH[2], HIGH[3], rnd(C(HIGH[4]), 2)],
-                      min_total_flow=MIN_TOTAL_FLOW, species=self.species(), reactions=REACTIONS,
+                      min_total_flow=MIN_TOTAL_FLOW, species=self.species(), reactions=REACTIONS, cards=self.cards(),
+                      network=self.network, description=self._base().description,
+                      lumped=(self.custom["lumped"] if self.system == "custom" else []),
                       descriptions={k: v.description for k, v in SYSTEMS.items()}, price_labels=PRICE_LABELS,
                       spec_labels=SPEC_LABELS, hours_per_run=HOURS_PER_RUN,
                       default_prices={k: {kk: vv for kk, vv in v.prices.items() if kk != "disposal"} for k, v in SYSTEMS.items()}),
@@ -226,6 +241,7 @@ class Campaign:
                     raise ValueError("The runs in the table have GC columns for the other chemistry. "
                                      "Clear the runs before switching chemistry.")
                 new["system"] = b["system"]
+                new["custom"], new["network"] = None, Bk.preset(b["system"])
                 new["prices"] = {k: v for k, v in SYSTEMS[b["system"]].prices.items() if k != "disposal"}
             if "wcat" in b:
                 w = float(b["wcat"])
@@ -305,6 +321,31 @@ class Campaign:
                 setattr(self, k, v)
             self._invalidate()
         return self.state()
+
+    # ------------------------------------------------------------------ the reaction, built from blocks
+    def use_network(self, b):
+        """Make a network of building blocks (smart/blocks.py) the chemistry of the campaign.  A network that is
+        exactly one of the two built-in ones uses the built-in system (with its hidden chemistry and the v7
+        network repair); anything else is compiled to its own reactor model."""
+        chk = Bk.check(b.get("network") or {})
+        if not chk["ready"]:
+            raise ValueError("The reaction is not complete yet: " + (chk["errors"] + chk["todo"])[0])
+        net = chk["network"]
+        builtin = Bk.builtin_of(net)
+        custom = None if builtin else Bk.to_system(net)
+        base = SYSTEMS[builtin] if builtin else custom["system"]
+        with self.lock:
+            if self.runs and list(base.species) != list(self.species()):
+                raise ValueError(f"The runs in the table have GC columns for {', '.join(self.species())}; this reaction has "
+                                 f"{', '.join(base.species)}. Clear the runs before changing to it.")
+            changed = (builtin or custom["key"]) != self.chem_key()
+            if changed:
+                self.prices = {k: v for k, v in base.prices.items() if k != "disposal"}
+                for r in self.runs:                 # runs of the virtual reactor were made with the old chemistry:
+                    r["source"] = "manual"          # from now on they are data like any other
+            self.system, self.custom, self.network = builtin or "custom", custom, net
+            self._invalidate()
+        return dict(state=self.state(), check=finite(chk))
 
     # ------------------------------------------------------------------ runs
     def _parse_run(self, b):
@@ -419,12 +460,12 @@ class Campaign:
         lo = (np.array(self.lo) - LOW) / (HIGH - LOW)
         hi = (np.array(self.hi) - LOW) / (HIGH - LOW)
         fixed = {i: (v - LOW[i]) / (HIGH[i] - LOW[i]) for i, v in self.fixed.items()}
-        key = (self.system, self.a_spec, self.seed, float(phys6[-1, 5]), tuple(self.max_step), tuple(self.lo),
+        key = (self.chem_key(), self.a_spec, self.seed, float(phys6[-1, 5]), tuple(self.max_step), tuple(self.lo),
                tuple(self.hi), tuple(sorted(fixed.items())), tuple(sorted(self.prices.items())),
                tuple(sorted(self.spec.items())), self.version)
         adv = getattr(self, "_adv", None)
         if adv is None or getattr(self, "_adv_key", None) != key:
-            v7 = self.version == "v7"
+            v7 = self.version == "v7" and self.system != "custom"      # the repair works on the built-in species only
             adv = SmartAdvisor(S, wcat=phys6[-1, 5], a_spec=self.a_spec, seed=self.seed, lo=lo, hi=hi,
                                fixed=fixed, max_step=self.max_step, spec=self.spec, remaining=self.remaining,
                                correction={"v5": "gp", "v6": "committee", "v7": "hybrid"}[self.version],
@@ -561,14 +602,13 @@ class Campaign:
             out.update(verdict="yes", text="Worth running. Enter a cost per run and your operating hours to weigh it in money.")
         return out
 
-    @staticmethod
-    def _rx_list(adv, S):
+    def _rx_list(self, adv, S):
         """The reactions the advisor is working with, as cards for the page, and whether they are
         still the network it was given (v7 may have changed it; then there is no 'true' line to show)."""
         net, start = getattr(adv, "S", S), getattr(adv, "S_start", None)
         if start is None or net is start:
-            return REACTIONS[S.name], False
-        given = {r.key(): rx for r, rx in zip(D.reactions_from_system(start), REACTIONS[S.name])}
+            return self.cards(), False
+        given = {r.key(): rx for r, rx in zip(D.reactions_from_system(start), self.cards())}
         out = []
         for j, r in enumerate(D.reactions_from_system(net)):
             eq = r.equation().replace("<=>", "⇌").replace("->", "→")
@@ -592,12 +632,17 @@ class Campaign:
                                   factor10=rnd(f10, 2), Ea_true=(rnd(E_t[j], 0) if truth else None)))
         notes = []
         e = np.median(Ea, 0)
-        worse = [] if changed else [rxs[j]["name"].lower() for j in range(1, len(rxs)) if e[j] > e[0]]
+        j0 = next((j for j, rx in enumerate(rxs) if rx["role"].startswith("wanted")), 0)      # the main reaction
+        worse = [] if changed else [rxs[j]["name"].lower() for j in range(len(rxs))
+                                    if j != j0 and not rxs[j]["role"].startswith(("wanted", "intermediate")) and e[j] > e[j0]]
         if worse:
-            notes.append(f"Heat helps the unwanted {' and '.join(worse)} more than the main reaction: hotter is "
+            notes.append(f"Heat helps the unwanted {' and '.join(dict.fromkeys(worse))} more than the main reaction: hotter is "
                          f"faster, but you lose product. There is a best temperature.")
-        if S.thermo[0] is not None:
-            dH, dS = S.thermo[0]
+        sp = S.species
+        main_is_AB_C = (not changed and j0 < S.nr and S.thermo[j0] is not None and
+                        {sp[i]: S.nu[i, j0] for i in range(len(sp)) if S.nu[i, j0]} == {"A": -1.0, "B": -1.0, "C": 1.0})
+        if main_is_AB_C:
+            dH, dS = S.thermo[j0]
             r = VI / max(VA, 1e-9)
             nA, nB = 1.0, VB / VA
             x = 0.9
@@ -607,6 +652,15 @@ class Campaign:
             notes.append(f"The main reaction is reversible and gives off heat: at {P:.0f} bar, above about "
                          f"{C(T90):.0f} °C the equilibrium itself stops more than 90 % of A turning into C, however "
                          f"much catalyst you use.")
+        elif not changed and j0 < S.nr and S.thermo[j0] is not None:
+            notes.append("The main reaction runs both ways and stops at its equilibrium" +
+                         (", which moves back toward the feeds as it gets hotter (it gives off heat)." if S.thermo[j0][0] < 0
+                          else ", which moves toward the product as it gets hotter (it takes up heat)."))
+        if self.system == "custom":
+            notes += list(self.custom["lumped"]) + list(self.custom["notes"])
+            if self.version == "v7":
+                notes.append("The reactions are taken as you built them: v7's check and repair of the reaction network "
+                             "works with the two built-in networks only.")
         notes.append("Diluting with inert lowers every partial pressure and slows all reactions; it only pays "
                      "when it improves selectivity.")
         d = adv.kin.describe(T=T)
@@ -944,6 +998,10 @@ class Finder:
                 n = len(self.camp.runs)
                 if n < 3:
                     raise ValueError("there are fewer than 3 runs in the table: load or type some runs first")
+                other = [sp for sp in self.camp.species() if sp not in D.SPECIES_TABLE]
+                if other:
+                    raise ValueError(f"The reaction finder works with the species A to E; the reaction in use also has "
+                                     f"{', '.join(other)}. Use the Mechanism builder below for these runs: it reads any species.")
                 text = self.camp.export_log()
                 a_spec = self.camp.a_spec
             return D.load_data(text, a_spec=a_spec), f"the {n} runs in the table", None
@@ -1353,6 +1411,15 @@ class Builder:
         return dict(job=out)
 
 
+def blocks_check(b):
+    """What the page shows about a network of building blocks while it is being put together."""
+    return dict(check=finite(Bk.check((b or {}).get("network") or {})))
+
+
+def blocks_library(b=None):
+    return finite(Bk.library())
+
+
 CAMP = Campaign()
 FINDER = Finder(CAMP)
 BUILDER = Builder(CAMP)
@@ -1364,6 +1431,7 @@ ROUTES = {
     "/api/finder/start": FINDER.start, "/api/finder/stop": FINDER.stop, "/api/finder/next_run": FINDER.next_run,
     "/api/mech/check": BUILDER.check, "/api/mech/preview": BUILDER.preview, "/api/mech/start": BUILDER.start,
     "/api/mech/stop": BUILDER.stop, "/api/mech/analyse": BUILDER.analyse, "/api/mech/next_run": BUILDER.next_run,
+    "/api/blocks/check": blocks_check, "/api/blocks/use": CAMP.use_network,
 }
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
         ".svg": "image/svg+xml", ".png": "image/png"}
@@ -1415,6 +1483,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(FINDER.status())
             if path == "/api/mech/library":
                 return self._json(BUILDER.library())
+            if path == "/api/blocks/library":
+                return self._json(blocks_library())
             if path == "/api/mech/status":
                 return self._json(BUILDER.status())
             if path.startswith("/examples/mechanisms/"):
