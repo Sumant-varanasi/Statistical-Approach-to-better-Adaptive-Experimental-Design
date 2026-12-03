@@ -6,6 +6,8 @@ Figures of the checks against real data, from validation/results/*/summary.json:
   validation_ocm_replay.png        best C2 yield found against the number of runs, per method
   validation_methanol_heat.png     predicted against measured outlet of hot runs, by what the model is told about the heats
   validation_ageing.png            a real catalyst's activity and three ageing laws fitted to its first 30 days
+  validation_three_datasets.png    the three real data sets side by side: runs against best yield found for the two
+                                   that are optimisation tests, days against activity for the ageing record
 """
 import os
 import sys
@@ -151,8 +153,82 @@ def ageing():
     print("wrote validation_ageing.png")
 
 
+def _replay_panel(ax, s, order, names, colours, shade, pass_at=90.0):
+    """Runs done against the best yield found (% of the best there is), one line per method."""
+    n = s["budget"]
+    x = np.arange(1, n + 1)
+    ax.axvspan(0.5, shade + 0.5, color=INK, alpha=0.05, lw=0)
+    ax.axhline(pass_at, color=INK2, lw=1, ls=(0, (2, 3)))
+    ends = np.array([s["methods"][k]["curve"][-1] for k in order])
+    lo = min(min(s["methods"][k]["curve"]) for k in order)
+    span = 102 - np.floor(lo / 10) * 10
+    rank = np.argsort(np.argsort(ends))
+    ys = np.clip(ends.mean() + (rank - (len(order) - 1) / 2) * span * 0.075, None, 100.5 - (len(order) - 1 - rank) * span * 0.075)
+    for j, k in enumerate(order):
+        cv = s["methods"][k]["curve"]
+        ax.plot(x, cv, color=colours[k], lw=2.4 if k == "advisor" else 2, marker="o", ms=3.5, mec=SURFACE, mew=0.8, zorder=5 if k == "advisor" else 3)
+        ax.plot([n + 0.15, n + 0.8], [cv[-1], ys[j]], color=colours[k], lw=1.2, clip_on=False)
+        ax.text(n + 0.95, ys[j], f"{names[k]}  {cv[-1]:.0f} %", color=INK, va="center", fontsize=8.5, bbox=dict(facecolor=SURFACE, edgecolor="none", pad=1.2), zorder=6)
+    ax.set_xlim(0.5, n + 0.5 + n * 0.62)
+    ax.set_xticks([1] + list(range(5, n + 1, 5)))
+    ax.set_ylim(np.floor(lo / 10) * 10, 102)
+    ax.set_xlabel("runs done")
+    ax.grid(axis="x", visible=False)
+    cv = s["methods"]["advisor"]["curve"]
+    return next((i + 1 for i, v in enumerate(cv) if v >= pass_at), None)
+
+
+def three():
+    o, m, a = read("ocm_replay", "summary.json"), read("methanol_replay", "summary.json"), read("ageing_kaps", "summary.json")
+    if not (o and m and a):
+        return print("the three-data-set figure needs ocm_replay, methanol_replay and ageing_kaps results")
+    from ageing_kaps import LAWS
+    col = dict(advisor=C[0], gp_ei=C[1], advisor_no_heat=C[2], ofat=C[3], random=C[4])
+    fig, axs = plt.subplots(1, 3, figsize=(15.6, 4.9), gridspec_kw=dict(width_ratios=[1.12, 1.12, 1.0]))
+    # ---- 1. methane coupling
+    r1 = _replay_panel(axs[0], o, [k for k in ("advisor", "gp_ei", "ofat", "random") if k in o["methods"]],
+                       dict(advisor="our advisor", gp_ei="standard optimiser,\nno chemistry", ofat="one knob at a time", random="random choice"), col, 5)
+    axs[0].set_ylabel("best yield found so far, % of the best there is")
+    axs[0].set_title(f"1. Methane coupling: {len(o['catalysts'])} catalysts, 216 measured conditions each\n"
+                     + (f"our advisor passes 90 % of the best yield at run {r1}; the others have not by run {o['budget']}" if r1 else "no method passes 90 %"),
+                     loc="left", fontsize=10, color=INK)
+    # ---- 2. methanol synthesis
+    r2 = _replay_panel(axs[1], m, [k for k in ("advisor", "advisor_no_heat", "gp_ei", "random") if k in m["methods"]],
+                       dict(advisor="our advisor", advisor_no_heat="our advisor, not told\nthe heats of reaction", gp_ei="standard optimiser,\nno chemistry", random="random choice"), col, 5)
+    others = [k for k in ("gp_ei", "random") if next((i for i, v in enumerate(m["methods"][k]["curve"]) if v >= 90.0), None) is None]
+    axs[1].set_title(f"2. Methanol synthesis: {m['pool']} measured runs, {m['seeds']} starting sets\n"
+                     + (f"our advisor passes 90 % of the best yield at run {r2}" if r2 else f"our advisor reaches {m['methods']['advisor']['curve'][-1]:.0f} % by run {m['budget']}"),
+                     loc="left", fontsize=10, color=INK)
+    for ax in axs[:2]:
+        ax.text(3, ax.get_ylim()[0] + 0.03 * (ax.get_ylim()[1] - ax.get_ylim()[0]), "5 first runs", ha="center", color=INK2, fontsize=8.5)
+        ax.text(ax.get_xlim()[1], 90.8, "90 %", ha="right", color=INK2, fontsize=8.5)
+    # ---- 3. ageing (not an optimisation: days against activity)
+    ax = axs[2]
+    row = a[max(a, key=lambda k: a[k]["points"])]
+    t, act = np.array(row["points_t"]), 100 * np.array(row["points_a"])
+    tt = np.linspace(0, t.max(), 300)
+    ax.axvspan(0, 30, color=INK, alpha=0.05, lw=0)
+    ax.axhline(30, color=INK2, lw=1, ls=(0, (2, 3)))
+    for k, c, lab in (("exponential", C[0], "our ageing law"), ("order_n", C[2], "law with a fitted order")):
+        ax.plot(tt, 100 * LAWS[k][0](tt, row["laws"][k]["params_early"]), color=c, lw=2, label=f"{lab}: 30 % on day {row['laws'][k]['day_30pct_forecast']:.0f}")
+    ax.scatter(t, act, s=22, color=INK, edgecolor=SURFACE, linewidth=0.7, zorder=4, label=f"measured: 30 % on day {row['day_first_below_30pct']:.0f}")
+    ax.set_xlim(0, t.max() + 4)
+    ax.set_ylim(0, 105)
+    ax.set_xlabel("days in use")
+    ax.set_ylabel("catalyst activity, % of fresh")
+    ax.text(15, 3, "fitted on\nthese 30 days", ha="center", color=INK2, fontsize=8.5)
+    ax.legend(loc="upper right", fontsize=8.5, handlelength=1.6)
+    ax.grid(axis="x", visible=False)
+    ax.set_title("3. Catalyst ageing: not an optimisation, an activity record\nour law fails: it expects the catalyst worn out far too early", loc="left", fontsize=10, color=INK)
+    fig.tight_layout(w_pad=2.2)
+    fig.savefig(os.path.join(FIG, "validation_three_datasets.png"), dpi=170)
+    plt.close(fig)
+    print("wrote validation_three_datasets.png", "| advisor passes 90 % at run", r1, "(methane coupling),", r2, "(methanol)")
+
+
 if __name__ == "__main__":
     os.makedirs(FIG, exist_ok=True)
     ocm()
     methanol()
     ageing()
+    three()

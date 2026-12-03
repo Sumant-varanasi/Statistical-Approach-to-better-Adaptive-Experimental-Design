@@ -240,9 +240,11 @@ def run_ofat(g, start, budget, seed):
 
 METHODS = dict(advisor=lambda g, s, b, seed: run_advisor(g, s, b, seed),
                advisor_v6=lambda g, s, b, seed: run_advisor(g, s, b, seed, correction="committee"),
+               advisor_v7=lambda g, s, b, seed: run_advisor(g, s, b, seed, correction="hybrid"),
                physics_only=lambda g, s, b, seed: run_advisor(g, s, b, seed, residual_gp=False),
                gp_ei=run_gp_ei, ofat=run_ofat, random=run_random)
 WORDS = dict(advisor="the advisor (physics + Gaussian-process correction, v5)", advisor_v6="the advisor, v6 committee",
+             advisor_v7="the advisor, v7 committee (network taken as given)",
              physics_only="the physics model alone (no correction)",
              gp_ei="Bayesian optimisation without chemistry (Gaussian process + EI)",
              ofat="one factor at a time (the classical lab routine)", random="random choice")

@@ -69,10 +69,10 @@ def thermo_for(variant):
     return out
 
 
-def system(variant):
+def system(variant, cls=ReactionSystem):
     th = thermo_for(variant)
     rev = [[0, -2, 1, 0, 1, 0], [0, -1, 0, 1, 1, 0]] if th[0] is not None else np.zeros((2, 6))
-    return ReactionSystem(f"methanol_{variant}", species=["A", "B", "C", "D", "E", "I"],
+    return cls(f"methanol_{variant}", species=["A", "B", "C", "D", "E", "I"],
                           #    r1  r2
                           nu=[[-1, -1], [-3, -1], [1, 0], [0, 1], [1, 1], [0, 0]],
                           fwd=[[1, 1, 0, 0, 0, 0], [1, 0, 0, 0, 0, 0]], rev=rev, thermo=th,
