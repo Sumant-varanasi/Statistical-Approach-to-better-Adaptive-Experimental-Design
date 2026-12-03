@@ -342,9 +342,12 @@ class SmartAdvisor:
             self._library()                     # read the library now: a typing error in it shows when the advisor is built
 
     # ------------------------------------------------------------------ learning
-    def update(self, X, gc, profit, wcat_rows=None, hours=None, progress=None):
+    def update(self, X, gc, profit, wcat_rows=None, hours=None, progress=None, tos=None, t_next=None):
         """wcat_rows: catalyst mass of each logged run (defaults to the campaign's wcat);
         hours: duration of each run (time-on-stream clock; default 24 h each).
+        tos: hours on stream of the catalyst before each run, and t_next: before the NEXT run, when
+        they are not simply the sum of the hours so far (a fresh bed was loaded part-way through
+        the log, so the clock started again).  Default: one bed for the whole log.
         With revise=True the reaction network may change here (see _revise); the kinetics, the
         plausible chemistries and the correction below are then those of the new network.
         progress: optional callback, called during a search for another network with a dict
@@ -356,16 +359,17 @@ class SmartAdvisor:
         self.n = n
         self.W = np.broadcast_to(np.asarray(self.wcat if wcat_rows is None else wcat_rows, float), (n,)).copy()
         self.hours = np.full(n, HOURS_PER_RUN) if hours is None else np.asarray(hours, float)
+        self.tos = None if tos is None else np.asarray(tos, float)
         ph6 = physical(self.X, self.W)
         if self.revise:
             self.progress = progress
             self._replay_if_edited()
         n_starts = None if self.kin.n_fits == 0 else (3 if n % 5 == 0 else 1)
-        self.kin.fit(ph6, self.gc, hours=self.hours, n_starts=n_starts)
+        self.kin.fit(ph6, self.gc, hours=self.hours, n_starts=n_starts, t_rows=self.tos)
         if self.revise:
             self._revise(ph6)
         self.t_rows = self.kin.t_rows
-        self.t_next = float(self.t_rows[-1] + self.hours[-1])
+        self.t_next = float(self.t_rows[-1] + self.hours[-1]) if t_next is None else float(t_next)
         self.thetas = self.kin.samples(self.n_theta, self.rng)
         self.phys_at_data = self._physics(self.X, self.kin.theta[None], W=self.W, t=self.t_rows)[0]
         self.resid = self.y - self.phys_at_data
@@ -408,7 +412,7 @@ class SmartAdvisor:
         nothing, so it can be asked of any advisor (v5, v6 or v7) after update()."""
         ph6 = physical(self.X, self.W) if ph6 is None else ph6
         yp = self.kin.predict_gc(ph6, t=self.kin.t_rows)
-        m = D.misfit(self.S, D.make_data(ph6, self.gc, self.hours, self.a_spec), yp, len(self.kin.theta))
+        m = D.misfit(self.S, self._data(ph6), yp, len(self.kin.theta))
         m["bad_run"] = None                     # filled in by _revise when the misfit is down to one run (_bad_run)
         m["words"] = ("the reaction network explains the GC readings within the GC noise "
                       f"(typical miss {m['x_noise']:.1f} times the noise)" if m["fits"] else
@@ -428,7 +432,7 @@ class SmartAdvisor:
             kf = KineticFit(S, a_spec=self.a_spec, seed=self.seed, models=self.kin.models)
             if w is not None:
                 kf._warm = {"plain": np.asarray(w, float)[:2 * S.nr]}
-            kf.fit(ph6, self.gc, hours=self.hours, n_starts=2 if w is not None else 1)
+            kf.fit(ph6, self.gc, hours=self.hours, n_starts=2 if w is not None else 1, t_rows=self.tos)
             if kf.n_fits and (best is None or self._evidence(kf) < self._evidence(best)):
                 best = kf
         return best
@@ -560,13 +564,14 @@ class SmartAdvisor:
         if k > 0:
             hk[k - 1] += hk[k]
         kf = KineticFit(self.S, a_spec=self.a_spec, seed=self.seed, models=self.kin.models)
-        kf.fit(ph6[keep], self.gc[keep], hours=hk[keep])
+        tk = None if self.tos is None else self.tos[keep]
+        kf.fit(ph6[keep], self.gc[keep], hours=hk[keep], t_rows=tk)
         if not kf.n_fits:
             return None
-        rest = D.misfit(self.S, D.make_data(ph6[keep], self.gc[keep], hk[keep], self.a_spec),
+        rest = D.misfit(self.S, D.make_data(ph6[keep], self.gc[keep], hk[keep], self.a_spec, t_rows=tk),
                         kf.predict_gc(ph6[keep], t=kf.t_rows), len(kf.theta))
         g = np.asarray(self.gc[k], float)
-        yk = kf.predict_gc(ph6[k:k + 1], t=KineticFit.time_on_stream(self.hours)[k:k + 1])[0]
+        yk = kf.predict_gc(ph6[k:k + 1], t=(KineticFit.time_on_stream(self.hours) if self.tos is None else self.tos)[k:k + 1])[0]
         za = ((yk - g) / (GC_REL * g + GC_ABS))[:-1]
         x_allow = float(np.sqrt(np.mean(za ** 2)))
         if not rest["within_allowance"] or x_allow <= 1.0:
@@ -574,6 +579,10 @@ class SmartAdvisor:
         i = int(np.argmax(np.abs(za)))
         return dict(run=k + 1, species=self.S.species[i], measured_mol_pct=float(100 * g[i]),
                     predicted_mol_pct=float(100 * yk[i]), x_allow=x_allow)
+
+    def _data(self, ph6):
+        """The log as discovery.py takes it (with the time on stream, if a fresh bed restarted it)."""
+        return D.make_data(ph6, self.gc, self.hours, self.a_spec, t_rows=self.tos)
 
     def _out_of_time(self):
         return self.revise_seconds is not None and self._t_rev is not None and time.time() - self._t_rev > self.revise_seconds
@@ -652,7 +661,7 @@ class SmartAdvisor:
     def _revise_once(self, ph6, m):
         """One search for a single change of the network; True if a change was adopted."""
         t0 = time.time()
-        data = D.make_data(ph6, self.gc, self.hours, self.a_spec)
+        data = self._data(ph6)
         net = D.parse_network(self.S)
         self._say(f"after run {self.n}: trying every single change of the reaction network")
         res = D.one_step_revision(net, data, library=self._library(), theta=self.kin.theta_kin,
@@ -752,7 +761,7 @@ class SmartAdvisor:
         self.n_fresh += 1
         net = D.parse_network(self.S)
         self._say(f"after run {self.n}: no single change helps; searching the reactions afresh from none at all")
-        res = D.discover(D.make_data(ph6, self.gc, self.hours, self.a_spec), library=self._library(),
+        res = D.discover(self._data(ph6), library=self._library(),
                          max_reactions=self.MAX_REACTIONS, n_restarts=1, max_seconds=limit, seed=self.seed,
                          progress=(lambda info: self._say("fresh search: " + info["message"])) if self.progress else None)
         best = res["best"]

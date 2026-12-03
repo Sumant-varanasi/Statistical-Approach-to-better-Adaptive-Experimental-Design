@@ -182,9 +182,12 @@ function renderRuns() {
   const tr2 = el("tr", {}); for (const s of sp) tr2.append(el("th", {}, s));
   head.append(tr1, tr2);
   const body = T.querySelector("tbody"); body.innerHTML = "";
+  const checkOf = {}; S.catalyst.pairs.forEach((q) => { checkOf[q.repeat] = q.first; });
   S.runs.forEach((r, idx) => {
-    const tr = el("tr", { class: (idx === S.best_idx ? "best " : "") + (idx === S.runs.length - 1 ? "last" : "") });
-    tr.append(el("td", { class: "first num" }, `${r.i + 1} `, el("span", { class: "src", title: r.source === "virtual" ? "measured on the virtual reactor" : "entered by you" }, r.source === "virtual" ? "sim" : "")));
+    const tr = el("tr", { class: (idx === S.best_idx ? "best " : "") + (idx === S.runs.length - 1 ? "last" : "") + (r.fresh ? " newbed" : "") });
+    tr.append(el("td", { class: "first num" }, `${r.i + 1} `, el("span", { class: "src", title: r.source === "virtual" ? "measured on the virtual reactor" : "entered by you" }, r.source === "virtual" ? "sim" : ""),
+      r.fresh ? el("span", { class: "src mark bed", title: "first run on a fresh bed of catalyst: the hours on stream start again here" }, "fresh bed") : null,
+      checkOf[r.i + 1] ? el("span", { class: "src mark", title: `a check run: the settings of run ${checkOf[r.i + 1]} again` }, `check of ${checkOf[r.i + 1]}`) : null));
     for (let i = 0; i < 5; i++) tr.append(el("td", { class: "num" }, fmt(r[S.meta.knobs[i]], knobDec(i))));
     tr.append(el("td", { class: "num" }, fmt(r.W, 2)), el("td", { class: "num" }, fmt(r.hours, 0)));
     r.gc.forEach((g) => tr.append(el("td", { class: "gc" }, fmt(100 * g, 1))));
@@ -746,13 +749,202 @@ async function finderInit() {
 }
 
 // ------------------------------------------------------------------ everything
+// ------------------------------------------------------------------ catalyst health (check runs, a fresh bed, when to change)
+function renderHealth() {
+  const c = S.catalyst, h = A ? A.health : null;
+  const st = h ? h.status : (c.pairs.length ? "pairs" : "no_check");
+  const pills = { ageing: ["ageing", "no"], steady: ["no ageing seen", "yes"], breaking_in: ["breaking in", "yes"], early: ["too early to say", ""],
+    no_check: ["not known yet", ""], pairs: ["check run done", ""] };
+  const pill = $("health-pill"); pill.textContent = pills[st][0]; pill.className = "pill " + pills[st][1];
+  const lastPair = c.pairs.length ? c.pairs[c.pairs.length - 1] : null;
+  const act = h && h.activity ? h.activity.now : (lastPair && lastPair.ratio !== null ? 100 * lastPair.ratio : null);
+  $("health-now").textContent = act === null ? "–" : `${fmt(act, 0)} %`;
+  $("health-range").textContent = h && h.activity ? `likely ${fmt(h.activity.lo, 0)}–${fmt(h.activity.hi, 0)} % of a fresh bed`
+    : act !== null ? `of run ${lastPair.first}, from check run ${lastPair.repeat} alone` : "";
+  const meter = $("health-meter"); meter.hidden = act === null;
+  if (act !== null) {
+    $("health-meter-fill").style.width = Math.max(0, Math.min(100, act)) + "%";
+    $("health-meter-fill").className = act < c.min_activity ? "low" : "";
+    $("health-meter-limit").style.left = c.min_activity + "%";
+    $("health-meter-limit").title = `change it below ${c.min_activity} %`;
+  }
+  $("health-text").textContent = h ? h.text
+    : S.n < 3 ? "Add runs first. The 5 screening runs on the virtual reactor are a quick way to try this: set 'Activity lost per day' under Virtual reactor on the left to make its catalyst age."
+    : c.pairs.length ? "A run has been repeated. Press Get advice to fit the ageing to all your runs."
+    : "Nothing can be said about ageing yet: no run has been repeated. A check run repeats the first run of the bed, so that the only thing that has changed is the catalyst.";
+  const ul = $("health-advice"); ul.innerHTML = "";
+  (h ? h.advice : []).forEach((t) => ul.append(el("li", {}, t)));
+  const cr = c.check_run;
+  if (cr) ul.append(el("li", { class: c.check_due ? "due" : "" }, (c.check_due ? `A check run is due (${c.since_check} runs since the last one). ` : "Next check run: ")
+    + `repeat run ${cr.run} (${S.meta.knobs.map((k, i) => `${knobLabel(i)} ${fmt(cr[k], knobDec(i))} ${knobUnit(i)}`).join(", ")}).`));
+  let bed = S.n ? `Bed ${c.bed}: ${fmt(c.t_now, 0)} h on stream over ${c.n_bed} run${c.n_bed === 1 ? "" : "s"}.` : "";
+  if (c.fresh_next) bed += " A fresh bed is loaded: the next run starts its clock at zero.";
+  if (c.truth && c.truth.now !== null) bed += ` The virtual reactor's real activity is ${fmt(100 * c.truth.now, 0)} % (a real reactor never tells you this).`;
+  else if (c.virtual === false && S.n) bed += "";
+  if (S.n && c.virtual && !c.deactivation) bed += " Its catalyst does not age: set 'Activity lost per day' under Virtual reactor on the left to try ageing.";
+  $("health-bed").textContent = bed;
+  $("btn-check").disabled = !cr;
+  $("btn-check").textContent = c.virtual ? "Do a check run (virtual)" : "Enter a check run";
+  $("btn-fresh").disabled = S.n === 0;
+  $("btn-fresh").textContent = c.fresh_next ? "Undo: same catalyst" : "I changed the catalyst";
+  if (document.activeElement !== $("h-cost")) $("h-cost").value = c.change_cost ?? "";
+  if (document.activeElement !== $("h-hours")) $("h-hours").value = c.change_hours;
+  if (document.activeElement !== $("h-min")) $("h-min").value = c.min_activity;
+  // ---- what the check runs show by themselves
+  $("health-checks-box").hidden = !c.pairs.length;
+  if (c.pairs.length) {
+    const T = $("health-checks");
+    T.querySelector("thead").innerHTML = "<tr><th class='first'>Check run</th><th class='first'>repeats</th><th>hours later</th><th>conversion then</th><th>conversion now</th><th title='ln(1 - conversion now) / ln(1 - conversion then)'>activity left</th></tr>";
+    const tb = T.querySelector("tbody"); tb.innerHTML = "";
+    c.pairs.forEach((q) => tb.append(el("tr", {}, el("td", { class: "first num" }, `run ${q.repeat}`), el("td", { class: "first num" }, `run ${q.first}`),
+      el("td", { class: "num" }, fmt(q.hours, 0)), el("td", { class: "num" }, fmt(100 * q.XA_first, 1) + " %"), el("td", { class: "num" }, fmt(100 * q.XA_repeat, 1) + " %"),
+      el("td", { class: "num" }, q.ratio === null ? "–" : fmt(100 * q.ratio, 0) + " %"))));
+  }
+  drawHealth();
+}
+
+function drawHealth() {
+  const c = S.catalyst, h = A ? A.health : null, fig = $("health-fig");
+  const mine = c.beds.map((b, i) => (b === c.bed ? i : -1)).filter((i) => i >= 0);      // the runs of the bed that is loaded
+  const checks = c.pairs.filter((q) => q.ratio !== null && c.beds[q.repeat - 1] === c.bed && c.tos[q.first - 1] === 0)
+    .map((q) => ({ t: c.tos[q.repeat - 1], a: 100 * q.ratio, q }));
+  const truth = c.truth && !c.fresh_next ? mine.map((i) => ({ t: c.tos[i], a: 100 * c.truth.runs[i] })) : [];
+  if (truth.length && c.truth.now !== null) truth.push({ t: c.t_now, a: 100 * c.truth.now });
+  const curve = h && h.curve ? h.curve : null;
+  if (!curve && !checks.length && truth.length < 2) { fig.hidden = true; return; }
+  fig.hidden = false;
+  const W = 520, H = 280, m = { l: 46, r: 16, t: 14, b: 38 };
+  const tmax = Math.max(curve ? curve.t[curve.t.length - 1] : 0, c.t_now * 1.15, 24);
+  const all = [100, c.min_activity, ...(curve ? curve.lo : []), ...checks.map((p) => p.a), ...truth.map((p) => p.a)];
+  const yT = niceTicks(Math.max(0, Math.min(...all) - 5), Math.max(...all, 100)), xT = niceTicks(0, tmax, 6);
+  const f = frame(W, H, m, [0, xT[xT.length - 1]], [yT[0], yT[yT.length - 1]], "hours on stream of this bed", "activity, % of a fresh bed", xT, yT);
+  let s = f.s;
+  const yl = f.Y(c.min_activity);
+  s += `<line x1="${m.l}" x2="${W - m.r}" y1="${yl}" y2="${yl}" style="stroke:var(--bad)" stroke-width="1.5" stroke-dasharray="2 4"/><text class="halo" x="${W - m.r - 4}" y="${yl - 5}" text-anchor="end" style="fill:var(--ink-2)">change below ${fmt(c.min_activity, 0)} %</text>`;
+  if (curve) {
+    const k = curve.t.findIndex((t) => t > c.t_now), cut = k < 0 ? curve.t.length : k;
+    s += `<path d="${band(curve.t, curve.lo, curve.hi, f.X, f.Y)}" style="fill:var(--c1)" opacity=".16"/>`;
+    const pts = curve.t.map((t, i) => [f.X(t), f.Y(curve.a[i])]);
+    s += `<path d="${path(pts.slice(0, Math.max(cut, 1)))}" fill="none" style="stroke:var(--c1)" stroke-width="2"/>`;
+    s += `<path d="${path(pts.slice(Math.max(cut - 1, 0)))}" fill="none" style="stroke:var(--c1)" stroke-width="2" stroke-dasharray="6 4"/>`;
+  }
+  if (truth.length > 1) s += `<path d="${path(truth.map((p) => [f.X(p.t), f.Y(p.a)]))}" fill="none" style="stroke:var(--c3)" stroke-width="2"/>`;
+  s += `<line x1="${f.X(c.t_now)}" x2="${f.X(c.t_now)}" y1="${m.t}" y2="${H - m.b}" style="stroke:var(--ink-3)" stroke-width="1"/><text class="halo" x="${f.X(c.t_now) + 4}" y="${m.t + 10}" style="fill:var(--ink-2)">now</text>`;
+  if (h && h.change && !h.change.never) {
+    const xc = f.X(h.change.best_hours);
+    if (xc <= W - m.r) s += `<line x1="${xc}" x2="${xc}" y1="${m.t}" y2="${H - m.b}" style="stroke:var(--accent)" stroke-width="1.5"/><text class="halo" x="${xc - 4}" y="${H - m.b - 6}" text-anchor="end" style="fill:var(--ink-2)">best moment to change</text>`;
+  }
+  checks.forEach((p) => { s += `<circle cx="${f.X(p.t)}" cy="${f.Y(p.a)}" r="5" style="fill:var(--c2);stroke:var(--surface)" stroke-width="2"/>`; });
+  const lg = [];
+  if (curve) lg.push(`<span style="--lc:var(--c1)">the model's estimate (band = likely range)</span><span class="dash" style="--lc:var(--c1)">where it is heading</span>`);
+  if (checks.length) lg.push(`<span class="dot" style="--lc:var(--c2)">a check run by itself</span>`);
+  if (truth.length > 1) lg.push(`<span style="--lc:var(--c3)">the virtual reactor's real activity</span>`);
+  const box = $("chart-health");
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="activity of the catalyst bed against hours on stream">${s}</svg><div class="legend">${lg.join("")}</div>`;
+  const xs = curve ? curve.t : truth.map((p) => p.t);
+  const near = (arr, t) => arr.reduce((b, p) => (b === null || Math.abs(p.t - t) < Math.abs(b.t - t) ? p : b), null);
+  hoverLayer(box, xs.map((t) => f.X(t)), (i) => {
+    const t = xs[i]; let out = `${fmt(t, 0)} h on stream`;
+    if (curve) out += `<br>model ${fmt(curve.a[i], 0)} % (${fmt(curve.lo[i], 0)}–${fmt(curve.hi[i], 0)})` + (t > c.t_now ? " · projected" : "");
+    const tr = truth.length ? near(truth, t) : null;
+    if (tr && Math.abs(tr.t - t) <= (xs[1] - xs[0] || 24)) out += `<br>real ${fmt(tr.a, 0)} %`;
+    const ck = checks.length ? near(checks, t) : null;
+    if (ck && Math.abs(ck.t - t) <= (xs[1] - xs[0] || 24)) out += `<br>check run ${ck.q.repeat}: ${fmt(ck.a, 0)} %`;
+    return out;
+  });
+}
+
+async function healthCall(path, body, okText) {
+  try {
+    S = await api(path, body); A = null; renderAll();
+    setMsg("health-msg", okText || "", "ok");
+    return true;
+  } catch (e) { setMsg("health-msg", e.message, "err"); return false; }
+}
+$("btn-check").addEventListener("click", async () => {
+  const c = S.catalyst; if (!c.check_run) return;
+  if (c.virtual) {
+    busy(true, `Repeating run ${c.check_run.run} on the virtual reactor…`);
+    const ok = await healthCall("/api/check_run", {}, `Run ${c.check_run.run} repeated as a check run. Press Get advice to see what it says about the catalyst.`);
+    busy(false);
+    if (ok) $("health").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } else {                          // a real reactor: the settings are filled in, the operator types the GC reading
+    openForm(null);
+    for (let i = 0; i < 5; i++) $("r-" + S.meta.knobs[i]).value = c.check_run[S.meta.knobs[i]];
+    $("r-W").value = c.check_run.W; $("r-hours").value = c.check_run.hours;
+    $("run-form-title").textContent = `Check run: repeat run ${c.check_run.run}`;
+    setMsg("run-msg", `These are the settings of run ${c.check_run.run}. Run them again and type the GC reading.`);
+    $("runs").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+});
+$("btn-fresh").addEventListener("click", async () => {
+  if (S.catalyst.fresh_next) { await healthCall("/api/catalyst", { action: "undo" }, "Back to the same bed."); return; }
+  if (!confirm("Mark a fresh bed of the same catalyst? The hours on stream start again at zero from the next run; the chemistry learned so far is kept.")) return;
+  await healthCall("/api/catalyst", { action: "change" }, "Fresh bed marked. The next run you add starts its clock at zero.");
+});
+$("health-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  await healthCall("/api/catalyst", { change_cost: $("h-cost").value, change_hours: $("h-hours").value, min_activity: $("h-min").value },
+    S.n >= 3 ? "Saved. Press Get advice to see the when-to-change rule with these numbers." : "Saved.");
+});
+
+// ------------------------------------------------------------------ what the model takes into account
+const FEAT_STATE = { on: "in use", wait: "waiting", off: "not used here" };
+function renderFeatures() {
+  const fs = (A && A.features) || S.features || [];
+  const g = $("feat-grid"); g.innerHTML = "";
+  fs.forEach((f) => g.append(el("a", { class: "feat " + f.state, href: f.where, title: f.how },
+    el("span", { class: "feat-top" }, el("b", {}, f.name), el("span", { class: "feat-state" }, FEAT_STATE[f.state])),
+    el("span", { class: "feat-fact" }, f.fact), el("span", { class: "feat-how" }, f.how))));
+  const on = fs.filter((f) => f.state === "on").length;
+  $("features-count").textContent = `${on} of ${fs.length} in use`;
+  const u = $("advice-uses"); u.innerHTML = "";
+  if (A) {
+    u.append(el("span", { class: "label" }, "Took into account"));
+    fs.filter((f) => f.state === "on").forEach((f) => u.append(el("a", { class: "use", href: f.where === "#advice" ? "#features" : f.where, title: f.fact }, f.name.toLowerCase())));
+    u.append(el("a", { class: "use more", href: "#features" }, "all of it →"));
+  }
+}
+
+// ------------------------------------------------------------------ heat of reaction and equilibrium (the reaction card)
+const HEAT_CLS = { "gives off heat": "exo", "takes in heat": "endo", "hardly any heat": "neutral" };
+function rxHeat() {
+  const h = RX.chk ? RX.chk.heat : null, box = $("rx-heat");
+  box.hidden = !h || !h.blocks.length;
+  if (box.hidden) return;
+  const rev = h.blocks.filter((b) => b.reversible && b.ceiling);
+  $("rx-heat-lead").textContent = rev.length
+    ? `Every block gives off or takes in heat. For a block that runs both ways the heat decides which way temperature pushes its equilibrium, at ${fmt(h.P, 0)} bar with ${fmt(100 * h.y_inert, 0)} % inert in the feed here. Change a heat under 'Numbers and rate law' of the block.`
+    : "Every block gives off or takes in heat. No block runs both ways here, so there is no equilibrium ceiling: the heats decide how much the bed warms up or cools. Change a heat under 'Numbers and rate law' of the block.";
+  const ul = $("rx-heat-list"); ul.innerHTML = "";
+  h.blocks.forEach((b) => ul.append(el("li", {}, el("span", { class: "mono" }, b.equation), el("span", { class: "heat " + HEAT_CLS[b.word] }, b.word), el("p", {}, b.sentence))));
+  const fig = $("rx-heat-fig"); fig.hidden = !rev.length;
+  if (!rev.length) return;
+  const W = 520, H = 260, m = { l: 46, r: 70, t: 14, b: 38 };
+  const xT = niceTicks(h.T_C[0], h.T_C[h.T_C.length - 1], 6), yT = [0, 20, 40, 60, 80, 100];
+  const f = frame(W, H, m, [h.T_C[0], h.T_C[h.T_C.length - 1]], [0, 100], "temperature, °C", "can react at most, %", xT.filter((t) => t >= h.T_C[0] && t <= h.T_C[h.T_C.length - 1]), yT);
+  let s = f.s;
+  const used = [];
+  rev.slice(0, 5).forEach((b, j) => {
+    s += `<path d="${path(h.T_C.map((t, i) => [f.X(t), f.Y(b.ceiling[i])]))}" fill="none" style="stroke:var(--c${j + 1})" stroke-width="2"/>`;
+    let y = f.Y(b.ceiling[b.ceiling.length - 1]) + 4;
+    while (used.some((u) => Math.abs(u - y) < 12)) y -= 12;          // keep the labels at the line ends apart
+    used.push(y);
+    s += `<text x="${W - m.r + 5}" y="${y}" style="fill:var(--ink-2)">${b.equation.length <= 10 ? b.equation : "block " + b.n}</text>`;
+  });
+  const c = $("rx-heat-chart");
+  c.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="equilibrium ceiling of the two-way blocks against temperature">${s}</svg>
+    ${rev.length > 1 ? `<div class="legend">${rev.slice(0, 5).map((b, j) => `<span style="--lc:var(--c${j + 1})">${b.equation}</span>`).join("")}</div>` : ""}`;
+  hoverLayer(c, h.T_C.map((t) => f.X(t)), (i) => `${fmt(h.T_C[i], 0)} °C<br>` + rev.slice(0, 5).map((b) => `${b.equation}: at most ${fmt(b.ceiling[i], 0)} %`).join("<br>"));
+}
+
 function renderAll() {
   const sj = JSON.stringify([S.settings, S.meta.names]);
   if (sj !== renderedSettings) { renderSetup(); renderedSettings = sj; }        // keeps what is being typed otherwise
   const pj = JSON.stringify(S.meta.species);
   if (pj !== renderedSpecies) { runInputs(); closeForm(); renderedSpecies = pj; }
   renderChem(); rxSync(); renderSteps();
-  renderRuns(); renderAdvice(); renderTradeoff(); renderLearned(); renderExplore();
+  renderRuns(); renderAdvice(); renderTradeoff(); renderLearned(); renderHealth(); renderFeatures(); renderExplore();
   const best = S.best_idx === null ? null : S.runs[S.best_idx].profit;
   $("status").textContent = S.n === 0 ? "no runs yet" : `${S.n} run${S.n > 1 ? "s" : ""} · best ${fmt(best, 1)} / h` + (A ? " · advice ready" : "");
 }
@@ -1177,6 +1369,7 @@ function rxRender() {
     const kind = b.card.role.split(",")[0];
     const head = el("div", { class: "rx-block-head" }, el("span", { class: "rx-n" }, String(b.n)), el("span", { class: "eq mono" }, b.equation),
       el("span", { class: "pill" }, b.card.name),
+      b.heat ? el("span", { class: "heat " + HEAT_CLS[b.heat], title: `heat of reaction ${fmt(b.dH_kJ, 0)} kJ/mol` }, `${b.heat} · ${b.dH_kJ > 0 ? "+" : ""}${fmt(b.dH_kJ, 0)} kJ/mol`) : null,
       el("button", { class: "row-btn", type: "button", title: "remove this block", "aria-label": `remove block ${b.n}`, onclick: () => { const n2 = rxClone(net); n2.blocks.splice(i, 1); rxSet(rxTidy(n2), `Removed block ${b.n}.`); } }, "✕"));
     const num = (key, label, unit, val, hint, off) => el("label", {}, label + " ", el("span", { class: "unit" }, unit),
       el("input", { type: "number", step: "any", value: val ?? "", placeholder: hint || "", ...(off ? { disabled: "" } : {}), "aria-label": `${label} of block ${b.n}`,
@@ -1239,6 +1432,7 @@ function rxRender() {
   $("rx-use").disabled = !can || inUse;
   $("rx-use").textContent = inUse ? "This reaction is in use" : "Use this reaction for the campaign";
   $("rx-to-builder").disabled = !c.ready;
+  rxHeat();
   renderSteps();
 }
 
@@ -1280,6 +1474,9 @@ function rxComposer() {
   $("rx-rev").checked = RX.rev;
   $("rx-outlet-wrap").hidden = RX.gives !== "intermediate";
   $("rx-outlet").checked = RX.outlet;
+  $("rx-heat-kind").value = RX.heat || "";
+  $("rx-heat-size-wrap").hidden = !RX.heat || RX.heat === "neutral";
+  if (document.activeElement !== $("rx-heat-size")) $("rx-heat-size").value = RX.heatSize ?? 80;
   $("rx-preview").textContent = RX.pick.length ? rxEq(RX.pick, gives || "…", RX.rel, RX.rev) : "pick what reacts";
   $("rx-add-btn").disabled = !RX.pick.length || !gives || RX.chk.blocks.length >= RX.lib.max_blocks;
   $("rx-add-btn").dataset.gives = gives || "";
@@ -1320,13 +1517,17 @@ async function rxInit() {
   $("rx-rev").addEventListener("change", (ev) => { RX.rev = ev.target.checked; rxComposer(); });
   $("rx-outlet").addEventListener("change", (ev) => { RX.outlet = ev.target.checked; });
   $("rx-rel").addEventListener("change", (ev) => { RX.rel = ev.target.value; rxComposer(); });
+  $("rx-heat-kind").addEventListener("change", (ev) => { RX.heat = ev.target.value; rxComposer(); });
+  $("rx-heat-size").addEventListener("change", (ev) => { RX.heatSize = Math.abs(+ev.target.value || 0); });
   $("rx-add-btn").addEventListener("click", async () => {
     const gives = $("rx-add-btn").dataset.gives; if (!gives || !RX.pick.length) return;
     const n2 = rxClone(RX.net);
-    n2.blocks.push({ reacts: RX.pick.slice(), gives, releases: RX.rel, reversible: RX.rev });
+    const size = RX.heatSize ?? 80;
+    const dH = RX.heat === "exo" ? -size : RX.heat === "endo" ? size : RX.heat === "neutral" ? 0 : null;
+    n2.blocks.push({ reacts: RX.pick.slice(), gives, releases: RX.rel, reversible: RX.rev, dH });
     if (RX.gives === "intermediate" && !RX.outlet) n2.species[gives] = { ...(n2.species[gives] || {}), outlet: false };
     const eq = rxEq(RX.pick, gives, RX.rel, RX.rev);
-    if (await rxSet(n2, `Added ${eq}.`)) { RX.pick = []; RX.rel = ""; RX.rev = false; RX.outlet = true; rxComposer(); }
+    if (await rxSet(n2, `Added ${eq}.`)) { RX.pick = []; RX.rel = ""; RX.rev = false; RX.outlet = true; RX.heat = ""; rxComposer(); }
   });
   $("rx-use").addEventListener("click", async () => {
     try {

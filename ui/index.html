@@ -6,7 +6,7 @@
 <title>Reactor Advisor</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="app.css?v=9a">
+<link rel="stylesheet" href="app.css?v=10a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c8521f'/%3E%3Cpath d='M10 7h12v4h-2v9a4 4 0 0 1-8 0V11h-2z' fill='white'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -18,7 +18,7 @@
     <span id="chem-badge" class="badge">complex</span>
   </div>
   <nav class="jump" aria-label="Sections">
-    <a href="#reaction">Reaction</a><a href="#runs">Runs</a><a href="#advice">Advice</a><a href="#learned">Chemistry</a><a href="#explore">Explore</a><a href="#finder">Reaction finder</a><a href="#builder">Mechanism builder</a>
+    <a href="#reaction">Reaction</a><a href="#runs">Runs</a><a href="#advice">Advice</a><a href="#learned">Chemistry</a><a href="#health">Catalyst</a><a href="#features">Model</a><a href="#explore">Explore</a><a href="#finder">Reaction finder</a><a href="#builder">Mechanism builder</a>
   </nav>
   <div class="top-right">
     <span id="status" class="status" role="status" aria-live="polite">no runs yet</span>
@@ -180,6 +180,19 @@
                 <label class="rx-switch" id="rx-outlet-wrap"><input type="checkbox" id="rx-outlet" checked> The intermediate reaches the outlet (the GC sees it)</label>
                 <label class="rx-inline">It also sets free <select id="rx-rel" aria-label="species set free"></select></label>
               </div>
+              <div class="rx-step">
+                <span class="label">4 · Heat</span>
+                <label class="rx-inline">This block
+                  <select id="rx-heat-kind" aria-label="heat of the block">
+                    <option value="">not sure (a typical value is used)</option>
+                    <option value="exo">gives off heat (exothermic)</option>
+                    <option value="endo">takes in heat (endothermic)</option>
+                    <option value="neutral">hardly any heat</option>
+                  </select>
+                </label>
+                <label class="rx-inline" id="rx-heat-size-wrap" hidden>how much <input type="number" id="rx-heat-size" min="0" max="1000" step="any" aria-label="size of the heat of reaction"> <span class="unit">kJ/mol</span></label>
+                <p class="hint">It sets how the block's equilibrium moves with temperature and how much the bed warms up.</p>
+              </div>
               <div class="rx-preview">
                 <span class="mono" id="rx-preview"></span>
                 <button type="button" class="btn primary" id="rx-add-btn">Add this block</button>
@@ -192,6 +205,15 @@
             <h3 class="rx-h">Species</h3>
             <div class="table-wrap"><table class="runs-table rx-species" id="rx-species"><thead></thead><tbody></tbody></table></div>
           </div>
+        </div>
+      </div>
+
+      <div class="rx-heat" id="rx-heat">
+        <h3 class="rx-h">Heat of reaction and equilibrium</h3>
+        <p class="hint" id="rx-heat-lead"></p>
+        <div class="rx-heat-grid">
+          <figure class="fig" id="rx-heat-fig"><figcaption>The most of its reactants a two-way block can turn over, by temperature (its equilibrium, at the base-case pressure and dilution)</figcaption><div id="rx-heat-chart" class="chart"></div></figure>
+          <ul class="rx-heat-list" id="rx-heat-list"></ul>
         </div>
       </div>
 
@@ -261,6 +283,7 @@
 
     <div id="advice-body" hidden>
       <div class="tiles" id="tiles"></div>
+      <p class="uses" id="advice-uses"></p>
       <div class="expect">
         <div class="expect-main">
           <span class="label">Expected profit</span>
@@ -325,6 +348,54 @@
         <figure class="fig"><figcaption>Every GC number vs what the learned model predicts for it. Closer to the line = better</figcaption><div id="chart-parity" class="chart"></div></figure>
       </div>
     </div>
+  </section>
+
+  <!-- ---------------------------------------------------------- catalyst health -->
+  <section id="health" class="card" aria-labelledby="health-h">
+    <div class="card-head">
+      <h2 id="health-h">Catalyst health</h2>
+      <span id="health-pill" class="pill"></span>
+      <div class="actions">
+        <button type="button" class="btn" id="btn-check" title="Repeat the first run of the bed: what has changed since then is the catalyst">Do a check run</button>
+        <button type="button" class="btn" id="btn-fresh" title="Tell the advisor a fresh bed has been loaded: the hours on stream start again">I changed the catalyst</button>
+      </div>
+    </div>
+    <p class="hint">A catalyst loses activity as it works. The advisor finds out how fast from check runs (the first run of the bed, repeated), allows for it in every prediction, and says when a fresh bed would pay.</p>
+    <p id="health-msg" class="msg" role="status"></p>
+    <div class="health-grid">
+      <div class="health-main">
+        <div class="health-head">
+          <span class="label">Activity now</span>
+          <span class="big mono" id="health-now">–</span>
+          <span class="range mono" id="health-range"></span>
+          <div class="meter" id="health-meter" hidden><span id="health-meter-fill"></span><i id="health-meter-limit"></i></div>
+        </div>
+        <p id="health-text"></p>
+        <ul class="notes" id="health-advice"></ul>
+        <p class="hint" id="health-bed"></p>
+      </div>
+      <div class="health-side">
+        <figure class="fig" id="health-fig" hidden><figcaption id="health-cap">Activity of the bed against its hours on stream</figcaption><div id="chart-health" class="chart"></div></figure>
+        <div class="sub" id="health-checks-box" hidden>
+          <h3>What the check runs show by themselves</h3>
+          <div class="table-wrap"><table class="runs-table" id="health-checks"><thead></thead><tbody></tbody></table></div>
+          <p class="hint">Same settings, later in time: less conversion means a less active catalyst. The activity is read from the two conversions (exact for a first-order reaction, a fair guide otherwise).</p>
+        </div>
+      </div>
+    </div>
+    <form id="health-form" class="health-form" autocomplete="off">
+      <label>A change of catalyst costs <span class="unit">money</span><input type="number" id="h-cost" min="0" step="any" placeholder="optional"></label>
+      <label>Production lost for the change <span class="unit">hours</span><input type="number" id="h-hours" min="0" step="any"></label>
+      <label>Change it below <span class="unit">% of fresh</span><input type="number" id="h-min" min="5" max="99" step="any"></label>
+      <button type="submit" class="btn">Apply</button>
+    </form>
+  </section>
+
+  <!-- ---------------------------------------------------------- what the model takes into account -->
+  <section id="features" class="card" aria-labelledby="features-h">
+    <div class="card-head"><h2 id="features-h">What the model takes into account</h2><span id="features-count" class="pill"></span></div>
+    <p class="hint">Everything the advisor knows or learns about your reactor, and what each piece is doing in this campaign right now.</p>
+    <div class="feat-grid" id="feat-grid"></div>
   </section>
 
   <!-- ---------------------------------------------------------- explore -->
@@ -543,6 +614,6 @@
 <div id="tip" class="tip" role="tooltip" hidden></div>
 <div id="overlay" class="overlay" hidden aria-hidden="true"><div class="spinner" aria-hidden="true"></div><p id="overlay-text">Thinking…</p></div>
 
-<script src="app.js?v=9a"></script>
+<script src="app.js?v=10a"></script>
 </body>
 </html>

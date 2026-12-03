@@ -219,12 +219,14 @@ class KineticFit:
         h = np.asarray(hours, float)
         return np.r_[0.0, np.cumsum(h)[:-1]]
 
-    def fit(self, phys, y_gc, hours=None, n_starts=None):
+    def fit(self, phys, y_gc, hours=None, n_starts=None, t_rows=None):
+        """t_rows: hours on stream of the catalyst BEFORE each run, when that is not simply the sum
+        of the earlier runs' hours (a fresh bed was loaded part-way: the clock starts again)."""
         phys, y = np.atleast_2d(np.asarray(phys, float)), np.atleast_2d(y_gc)
         sig = GC_REL * y[:, :-1] + GC_ABS
         n = len(phys)
         hours = np.full(n, HOURS_PER_RUN) if hours is None else np.asarray(hours, float)
-        t_rows = self.time_on_stream(hours)
+        t_rows = self.time_on_stream(hours) if t_rows is None else np.asarray(t_rows, float)
         self.t_rows, self.hours = t_rows, hours
         n_data = n * (y.shape[1] - 1)
         if n_starts is None:
@@ -303,6 +305,17 @@ class KineticFit:
 
     def param_sd(self):
         return np.sqrt(np.diag(self.cov))
+
+    def activity(self, t, rng=None):
+        """Catalyst activity (1 = a fresh bed) the fit puts at t hours on stream: the median and the
+        10 % and 90 % points, each the shape of t.  All ones when the chosen model has no ageing."""
+        t = np.atleast_1d(np.asarray(t, float))
+        parts = self.split(self.samples(400, rng or np.random.default_rng(1)))
+        if "d" not in parts:
+            one = np.ones_like(t)
+            return one, one.copy(), one.copy()
+        a = np.exp(-np.outer(parts["d"], t))
+        return np.median(a, 0), np.percentile(a, 10, 0), np.percentile(a, 90, 0)
 
     def describe(self, rng=None, T=None):
         """What the data say beyond the rate constants, with likely ranges.  K_C is given at

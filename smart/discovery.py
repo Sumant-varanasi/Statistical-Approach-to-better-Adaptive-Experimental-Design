@@ -671,8 +671,10 @@ def candidate_system(name):
 
 
 # =================================================================================== data
-def make_data(phys, gc, hours=None, a_spec=A_SPEC, name="data", notes=None):
+def make_data(phys, gc, hours=None, a_spec=A_SPEC, name="data", notes=None, t_rows=None):
     """Bundle a run log for this module.
+    t_rows hours on stream before each run, when a fresh bed restarted the clock (default: the
+           sum of the earlier runs' hours)
     phys   (n, 6): pressure bar, flows of A, B, inert in mL/min, temperature in KELVIN, catalyst g
     gc     (n, 6): mole fractions of A, B, C, D, E, I (fractions or %; rows are renormalised);
            (n, 5) is read as A, B, C, D, I of the simple system (no E)
@@ -688,8 +690,11 @@ def make_data(phys, gc, hours=None, a_spec=A_SPEC, name="data", notes=None):
         gc = gc / 100.0
     gc = gc / gc.sum(1, keepdims=True)
     hours = np.full(len(phys), HOURS_PER_RUN) if hours is None else np.asarray(hours, float)
-    return dict(phys=phys, gc=gc, hours=hours, a_spec=float(a_spec), species=list(COMPLEX.species), name=name,
-                notes=list(notes or []))
+    out = dict(phys=phys, gc=gc, hours=hours, a_spec=float(a_spec), species=list(COMPLEX.species), name=name,
+               notes=list(notes or []))
+    if t_rows is not None:
+        out["t_rows"] = np.asarray(t_rows, float)
+    return out
 
 
 def _decode(raw):
@@ -1053,7 +1058,7 @@ def _fit_net(net, data, models=MODELS, n_starts=4, seed=0, warm=None, name="netw
     kf = KineticFit(S, a_spec=data["a_spec"], seed=seed, models=tuple(models))
     if warm is not None:
         kf._warm = {"plain": np.asarray(warm, float)}
-    kf.fit(data["phys"], data["gc"], hours=data["hours"], n_starts=n_starts)
+    kf.fit(data["phys"], data["gc"], hours=data["hours"], n_starts=n_starts, t_rows=data.get("t_rows"))
     if kf.n_fits == 0:                       # every start failed: report the starting guess, honestly bad
         kf.theta, kf.model = kf.guess("plain"), "plain"
     return _score(net, kf, data, kf.predict_gc(data["phys"]), name, time.time() - t0)

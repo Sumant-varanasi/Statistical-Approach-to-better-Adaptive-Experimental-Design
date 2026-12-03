@@ -422,3 +422,56 @@ label.rx-switch input { flex: none; width: auto; margin: 0; }
 .rx-made { display: block; color: var(--ink-3); font: 500 .75rem var(--mono); }
 .rx-species th { white-space: normal; }
 .hint .mono { overflow-wrap: anywhere; }
+
+/* ---------------------------------------------------------------- heat of reaction */
+.heat { --hc: var(--ink-3); display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; font: 600 .74rem var(--mono); border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); white-space: nowrap; }
+.heat::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--hc); }
+.heat.exo { --hc: var(--accent); }
+.heat.endo { --hc: var(--c1); }
+.rx-heat { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.rx-heat[hidden] { display: none; }
+.rx-heat-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 18px; align-items: start; }
+.rx-heat-grid > figure[hidden] + ul { grid-column: 1 / -1; }
+.rx-heat-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.rx-heat-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rx-heat-list li p { margin: 0; flex-basis: 100%; font-size: .9rem; color: var(--ink-2); }
+@media (max-width: 1100px) { .rx-heat-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------------------------------------------------------------- catalyst health */
+.health-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 18px; align-items: start; }
+@media (max-width: 1100px) { .health-grid { grid-template-columns: minmax(0, 1fr); } }
+.health-main, .health-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.health-main p { margin: 0; }
+.health-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+.health-head .label { flex-basis: 100%; }
+.meter { flex-basis: 100%; position: relative; height: 10px; border-radius: 999px; background: var(--surface-2); margin-top: 4px; }
+.meter[hidden] { display: none; }
+.meter span { display: block; height: 100%; border-radius: 999px; background: var(--good); }
+.meter span.low { background: var(--bad); }
+.meter i { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); }
+.health-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; }
+.health-form label { flex: 1 1 180px; }
+.notes li.due { color: var(--warn); font-weight: 600; }
+.runs-table .mark { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+.runs-table .mark.bed { background: var(--accent-soft); color: var(--accent); }
+.runs-table tr.newbed td { border-top: 2px solid var(--accent); }
+
+/* ---------------------------------------------------------------- what the model takes into account */
+.feat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.feat { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: inherit; text-decoration: none; box-shadow: inset 3px 0 0 var(--line); }
+.feat.on { box-shadow: inset 3px 0 0 var(--good); }
+.feat.wait { box-shadow: inset 3px 0 0 var(--warn); }
+.feat:hover, .feat:focus-visible { border-color: var(--accent); }
+.feat-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.feat-state { font: 600 .68rem var(--mono); text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); white-space: nowrap; }
+.feat.on .feat-state { background: var(--good-soft); color: var(--good); }
+.feat.wait .feat-state { background: var(--warn-soft); color: var(--warn); }
+.feat-fact { font-size: .9rem; color: var(--ink); overflow-wrap: anywhere; }
+.feat.off .feat-fact { color: var(--ink-2); }
+.feat-how { font-size: .8rem; color: var(--ink-3); }
+.uses { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.uses:empty { display: none; }
+.uses .use { font-size: .78rem; padding: 3px 9px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); text-decoration: none; }
+.uses .use:hover { color: var(--ink); box-shadow: 0 0 0 1px var(--accent); }
+.uses .use.more { background: transparent; color: var(--accent); }
+svg text.halo { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }

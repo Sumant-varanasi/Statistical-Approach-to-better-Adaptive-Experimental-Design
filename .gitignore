@@ -7,3 +7,6 @@ my_reactor_log.csv
 next_run.csv
 smart/optima.json.tmp
 demo_log.csv
+
+# public datasets fetched for validation (some may not be redistributed): see validation/fetch_data.py
+validation/data/

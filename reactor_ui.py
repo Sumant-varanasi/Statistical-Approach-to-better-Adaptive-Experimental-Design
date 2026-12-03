@@ -39,7 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from smart.systems import (SYSTEMS, LOW, HIGH, MAX_STEP, MIN_TOTAL_FLOW, WCAT, A_SPEC, R, T_REF, DIM,
                            unscale, scale, physical, feasible, base_case, screening_runs, theta_to_physical)
 from smart.advisor import SmartAdvisor, VirtualReactor, profit_from_gc, kpis_from_gc, dT_ad_from_gc, step_box
-from smart.kinetics import HOURS_PER_RUN
+from smart.kinetics import HOURS_PER_RUN, MIN_RUNS
 from smart import discovery as D
 from smart import mechanisms as M
 from smart import blocks as Bk
@@ -59,6 +59,7 @@ MECH_EXAMPLES = [
               "and A → D. Fitting the elementary steps takes a few minutes; the overall rate laws take seconds."),
 ]
 VERSIONS = ("v5", "v6", "v7")
+CHECK_EVERY = 5                        # a check run (the first run of the bed repeated) is suggested this often
 REVISE_SECONDS = 60.0                  # v7 on the page: longest check-and-repair of the network per Get advice
 KNOB_KEYS = ["P", "VA", "VB", "VI", "T"]
 KNOB_NAMES = ["Pressure", "Flow of A", "Flow of B", "Inert flow", "Temperature"]
@@ -129,6 +130,11 @@ class Campaign:
         self.spec = {}                         # product / safety spec, e.g. {"S_C": 0.9, "dT_ad": 60}
         self.remaining = 10                    # runs the operator can still afford
         self.deactivation = 0.0                # virtual reactor only: activity lost per day, %
+        self.fresh_next = False                # the catalyst was changed after the last run: the next run starts a fresh bed
+        self.change_cost = None                # money for one change of the catalyst (None = not given)
+        self.change_hours = 24.0               # hours of production lost while the catalyst is changed
+        self.min_activity = 70.0               # % of a fresh bed below which the operator wants to change it
+        self._heat = None                      # (chem_key, blocks.check(...)["heat"]) of the reaction in use
         self.version = "v7"                     # advisor: "v7" (default: v6 + the neural network alone, and the reaction
                                                # network is checked and repaired), "v6" (committee correction) or "v5" (GP)
         self.progress = None                   # what a long fit is doing right now (v7 network search), for the page
@@ -204,7 +210,7 @@ class Campaign:
         runs = []
         for i, r in enumerate(self.runs):
             runs.append(dict(i=i, **user_row([r["P"], r["VA"], r["VB"], r["VI"], r["T"]]), W=rnd(r["W"], 3),
-                             hours=rnd(r.get("hours", HOURS_PER_RUN), 2),
+                             hours=rnd(r.get("hours", HOURS_PER_RUN), 2), fresh=bool(i and r.get("fresh")),
                              gc=[rnd(v, 5) for v in r["gc"]], source=r["source"],
                              profit=rnd(prof[i], 2), XA=rnd(XA[i], 3), SC=rnd(SC[i], 3), dT=rnd(dT[i], 1),
                              pred=rnd(pred[i], 2) if pred[i] is not None else None))
@@ -225,6 +231,7 @@ class Campaign:
                       spec_labels=SPEC_LABELS, hours_per_run=HOURS_PER_RUN,
                       default_prices={k: {kk: vv for kk, vv in v.prices.items() if kk != "disposal"} for k, v in SYSTEMS.items()}),
             runs=runs, n=len(runs), truth_known=self.truth_known(),
+            catalyst=self.catalyst_state(), features=self.features(), heat=self.heat(),
             analysis_ready=self.analysis is not None, busy=self.busy,
             best_idx=(int(np.argmax(prof)) if prof else None),
         )
@@ -378,11 +385,16 @@ class Campaign:
             raise ValueError(f"total feed must be at least {MIN_TOTAL_FLOW:g} mL/min for the GC")
         if W <= 0:
             raise ValueError("catalyst mass must be positive")
-        return dict(P=P, VA=VA, VB=VB, VI=VI, T=Tk, W=W, hours=hours, gc=gc.tolist(), source=b.get("source", "manual"))
+        return dict(P=P, VA=VA, VB=VB, VI=VI, T=Tk, W=W, hours=hours, gc=gc.tolist(), source=b.get("source", "manual"),
+                    fresh=str(b.get("fresh", "")).strip().lower() in ("1", "true", "yes"))
 
     def add_run(self, b):
         with self.lock:
-            self.runs.append(self._parse_run(b))
+            run = self._parse_run(b)
+            if self.fresh_next and self.runs:
+                run["fresh"] = True
+            self.fresh_next = False
+            self.runs.append(run)
             self._invalidate()
         return self.state()
 
@@ -391,7 +403,9 @@ class Campaign:
             i = int(b["i"])
             if not 0 <= i < len(self.runs):
                 raise ValueError("no such run")
-            self.runs[i] = self._parse_run(b)
+            new = self._parse_run(b)
+            new["fresh"] = bool(self.runs[i].get("fresh"))
+            self.runs[i] = new
             self._invalidate()
         return self.state()
 
@@ -400,13 +414,16 @@ class Campaign:
             i = int(b["i"])
             if not 0 <= i < len(self.runs):
                 raise ValueError("no such run")
-            self.runs.pop(i)
+            gone = self.runs.pop(i)
+            if gone.get("fresh") and i < len(self.runs):       # the bed still started there
+                self.runs[i]["fresh"] = True
             self._invalidate()
         return self.state()
 
     def clear(self, b=None):
         with self.lock:
             self.runs = []
+            self.fresh_next, self.vr = False, None
             self._invalidate()
         return self.state()
 
@@ -425,12 +442,16 @@ class Campaign:
             new.append(self._parse_run(dict(P=r["pressure_bar"], VA=r["flow_A_mL_min"], VB=r["flow_B_mL_min"],
                                             VI=r["flow_I_mL_min"], T=r["temperature_C"], W=r["catalyst_g"],
                                             hours=(r.get("hours_h") or "").strip() or HOURS_PER_RUN,
+                                            fresh=(r.get("fresh_bed") or "").strip(),
                                             gc=[r[f"gc_{s}"] for s in species], source="manual")))
         with self.lock:
             if b.get("replace", True):
                 self.runs = new
             else:
+                if self.fresh_next and self.runs and new:
+                    new[0]["fresh"] = True
                 self.runs.extend(new)
+            self.fresh_next = False
             self._invalidate()
         return self.state()
 
@@ -439,13 +460,14 @@ class Campaign:
         with self.lock:
             if "seed" in b:
                 self.seed = int(b["seed"])
+            self.vr, self.fresh_next = None, False         # a fresh bed for a fresh campaign
             vr = self.reactor()
             rows = screening_runs(base_case(self.seed), self.max_step)
             self.runs = []
             for row in rows:
                 r = vr.run(scale(row)[0])
                 self.runs.append(dict(P=row[0], VA=row[1], VB=row[2], VI=row[3], T=row[4], W=self.wcat,
-                                      hours=r["hours"], gc=r["gc"].tolist(), source="virtual"))
+                                      hours=r["hours"], gc=r["gc"].tolist(), source="virtual", activity=r["activity"]))
             self._invalidate()
         return self.state()
 
@@ -478,11 +500,13 @@ class Campaign:
             self.progress = dict(message=str(info.get("message", "")), elapsed=round(time.time() - t0, 1))
 
         self.progress = None
+        tos, t_next, restarted = self.tos_rows()
+        kw = dict(tos=tos, t_next=t_next) if restarted else {}      # a fresh bed part-way: the clock starts again there
         try:
             if getattr(adv, "revise", False):
-                adv.update(X, gc, prof, wcat_rows=phys6[:, 5], hours=self.hours_rows(), progress=progress)
+                adv.update(X, gc, prof, wcat_rows=phys6[:, 5], hours=self.hours_rows(), progress=progress, **kw)
             else:
-                adv.update(X, gc, prof, wcat_rows=phys6[:, 5], hours=self.hours_rows())
+                adv.update(X, gc, prof, wcat_rows=phys6[:, 5], hours=self.hours_rows(), **kw)
         finally:
             self.progress = None
         return S, adv, X, prof
@@ -516,6 +540,7 @@ class Campaign:
                 worth=self._worth_block(info, mu_data[ib]),
                 today=user_row(unscale(x_best)[0]),
                 chemistry=self._chemistry_block(adv, S, X),
+                health=self._health_block(adv, S, X, ib),
                 arrhenius=self._arrhenius_block(adv, S),
                 parity=self._parity_block(adv, S),
                 landscape=self._landscape_block(adv, x_next, x_last, x_best, info["model_opt"], b.get("ref", "next") if b else "next"),
@@ -528,6 +553,7 @@ class Campaign:
                     raise ValueError("The runs or settings changed while the advice was being computed. "
                                      "Press Get advice again.")
                 self.analysis = an
+                an["features"] = self.features()
         finally:
             with self.lock:
                 self.busy = False
@@ -697,6 +723,8 @@ class Campaign:
                     T_range=[rnd(C(Tr.min()), 0), rnd(C(Tr.max()), 0)], at_T=rnd(C(T), 0),
                     truth_known=truth, model=d["model"],
                     K_C=rnd(d.get("K_C"), 4), loss_per_day=rnd(d.get("loss_per_day"), 4),
+                    weights=({k: rnd(v, 3) for k, v in adv.committee.weights.items()}
+                             if getattr(adv, "committee", None) is not None else None),
                     has_replicates=bool(adv.kin.has_replicates), network=self._network_block(adv, changed))
 
     @staticmethod
@@ -821,23 +849,405 @@ class Campaign:
         with self.lock:
             x = np.array(self.analysis["x_next"])
             W = self.runs[-1]["W"]             # the bed that is loaded, as the advice assumed
-            vr = self.reactor(W)
-            r = vr.run(x, hours=self.runs[-1].get("hours", HOURS_PER_RUN))
-            P, VA, VB, VI, T = unscale(x)[0]
-            self.runs.append(dict(P=P, VA=VA, VB=VB, VI=VI, T=T, W=W, hours=r["hours"], gc=r["gc"].tolist(),
-                                  source="virtual"))
+            self._virtual_run(x, W)
             self._invalidate()
         return self.state()
+
+    def _virtual_run(self, x, W, **marks):
+        """One run of the virtual reactor at scaled settings x, added to the table (call under self.lock)."""
+        vr = self.reactor(W)
+        fresh = bool(self.fresh_next and self.runs)
+        if fresh:
+            vr.ln_activity, vr.t_on_stream = 0.0, 0.0          # the new bed
+        r = vr.run(x, hours=self.runs[-1].get("hours", HOURS_PER_RUN))
+        P, VA, VB, VI, T = unscale(x)[0]
+        self.runs.append(dict(P=P, VA=VA, VB=VB, VI=VI, T=T, W=W, hours=r["hours"], gc=r["gc"].tolist(),
+                              source="virtual", activity=r["activity"], fresh=fresh, **marks))
+        self.fresh_next = False
+
+    # ------------------------------------------------------------------ the catalyst: time on stream, check runs, a fresh bed
+    def tos_rows(self):
+        """Hours on stream of the bed before every run, the hours before the NEXT run, and whether a fresh
+        bed was loaded part-way through the log (the clock then starts again there)."""
+        t, tos, restarted = 0.0, [], False
+        for i, r in enumerate(self.runs):
+            if i and r.get("fresh"):
+                t, restarted = 0.0, True
+            tos.append(t)
+            t += r.get("hours", HOURS_PER_RUN)
+        if self.fresh_next and self.runs:
+            t, restarted = 0.0, True
+        return np.array(tos, float), float(t), restarted
+
+    def beds(self):
+        """The number of the bed (from 0) every run was done on."""
+        b, out = 0, []
+        for i, r in enumerate(self.runs):
+            if i and r.get("fresh"):
+                b += 1
+            out.append(b)
+        return out
+
+    def _check_target(self):
+        """Index of the run a check run repeats: the first run of the bed that is loaded (None until that
+        bed has two runs, since a repeat straight after the original shows nothing)."""
+        if self.fresh_next or len(self.runs) < 2:
+            return None
+        beds = self.beds()
+        first = beds.index(beds[-1])
+        return first if len(beds) - first >= 2 else None
+
+    def check_pairs(self, tol=0.02, gap=2):
+        """Runs that repeat an earlier run of the same bed (every knob within tol of its range, at least
+        `gap` runs later): the operator's check runs.  For each pair: the two conversions of A and the
+        activity ratio they imply, ln(1 - X_later) / ln(1 - X_first): exact for a first-order reaction,
+        a fair guide otherwise.  It needs no model, so it is shown before any advice is asked for."""
+        if len(self.runs) < 3:
+            return []
+        phys6, _ = self.arrays()
+        z = (phys6[:, :5] - LOW) / (HIGH - LOW)
+        XA = self.kpis()[1]
+        tos, beds, out = self.tos_rows()[0], self.beds(), []
+        for j in range(gap, len(z)):
+            for i in range(0, j - gap + 1):
+                if beds[i] == beds[j] and abs(phys6[i, 5] - phys6[j, 5]) < 1e-9 and np.max(np.abs(z[i] - z[j])) <= tol:
+                    ok = 0.005 < XA[i] < 0.995 and 0.005 < XA[j] < 0.995
+                    ratio = float(np.log(1 - XA[j]) / np.log(1 - XA[i])) if ok else None
+                    out.append(dict(first=i + 1, repeat=j + 1, hours=rnd(tos[j] - tos[i], 1), XA_first=rnd(XA[i], 4),
+                                    XA_repeat=rnd(XA[j], 4), ratio=rnd(ratio, 3)))
+                    break
+        return out
+
+    def catalyst_state(self):
+        """What is known about the bed without any model: its hours on stream, the check runs, the next check."""
+        n = len(self.runs)
+        tos, t_now, _ = self.tos_rows()
+        beds, pairs = self.beds(), self.check_pairs()
+        cur = (beds[-1] if n else 0) + (1 if self.fresh_next and n else 0)
+        n_bed = sum(1 for b in beds if b == cur)
+        checks = [q["repeat"] for q in pairs if beds[q["repeat"] - 1] == cur]
+        since = n - max(checks) if checks else n_bed
+        i = self._check_target()
+        target = None
+        if i is not None:
+            r = self.runs[i]
+            target = dict(run=i + 1, **user_row([r["P"], r["VA"], r["VB"], r["VI"], r["T"]]), W=rnd(r["W"], 3),
+                          hours=rnd(self.runs[-1].get("hours", HOURS_PER_RUN), 2))
+        truth = None
+        if self.truth_known() and all(r.get("activity") is not None for r in self.runs):
+            now = 1.0 if self.fresh_next else (self.vr.activity() if self.vr is not None else None)
+            truth = dict(now=rnd(now, 4), runs=[rnd(r["activity"], 4) for r in self.runs])
+        return dict(bed=cur + 1, fresh_next=bool(self.fresh_next and n), t_now=rnd(t_now, 1), tos=[rnd(v, 1) for v in tos],
+                    beds=[b + 1 for b in beds], pairs=pairs, n_bed=n_bed, since_check=since,
+                    check_due=bool(i is not None and since >= CHECK_EVERY), check_run=target, check_every=CHECK_EVERY,
+                    change_cost=self.change_cost, change_hours=self.change_hours, min_activity=self.min_activity,
+                    truth=truth, deactivation=self.deactivation, virtual=bool(n and self.truth_known()))
+
+    def catalyst(self, b):
+        """A fresh bed was loaded (action 'change', or 'undo'), and the three numbers of the when-to-change rule."""
+        with self.lock:
+            new = {}
+            act = b.get("action")
+            if act == "change":
+                if not self.runs:
+                    raise ValueError("There are no runs yet, so the bed is fresh already.")
+                new["fresh_next"] = True
+            elif act == "undo":
+                new["fresh_next"] = False
+            elif act is not None:
+                raise ValueError("unknown action")
+            if "change_cost" in b:
+                v = b["change_cost"]
+                new["change_cost"] = None if v in ("", None) else float(v)
+                if new["change_cost"] is not None and new["change_cost"] < 0:
+                    raise ValueError("the cost of a catalyst change cannot be negative")
+            if "change_hours" in b:
+                new["change_hours"] = float(b["change_hours"] or 0.0)
+                if not 0 <= new["change_hours"] <= 10000:
+                    raise ValueError("the hours lost for a catalyst change must be between 0 and 10000")
+            if "min_activity" in b:
+                new["min_activity"] = float(b["min_activity"])
+                if not 5 <= new["min_activity"] <= 99:
+                    raise ValueError("the lowest activity you accept must be between 5 and 99 %")
+            for k, v in new.items():
+                setattr(self, k, v)
+            self._invalidate()
+        return self.state()
+
+    def check_run(self, b=None):
+        """A check run on the virtual reactor: the first run of the bed, repeated.  What has changed since
+        the first time is the catalyst, so the pair shows its ageing."""
+        with self.lock:
+            i = self._check_target()
+            if i is None:
+                raise ValueError("A check run repeats the first run of the bed, so the bed needs at least two runs first.")
+            if not self.truth_known():
+                raise ValueError(f"These are your own runs: repeat run {i + 1} on your reactor and add its GC reading.")
+            r0 = self.runs[i]
+            x = scale(np.array([[r0["P"], r0["VA"], r0["VB"], r0["VI"], r0["T"]]]))[0]
+            self._virtual_run(x, r0["W"])
+            self._invalidate()
+        return self.state()
+
+    def _health_block(self, adv, S, X, ib):
+        """What the fitted model says about the activity of the bed, what the ageing costs at today's best
+        settings, and when a fresh bed would pay (activity limit, and money when a change has a cost)."""
+        kf = adv.kin
+        tos, t_now, _ = self.tos_rows()
+        hrs = float(np.median(self.hours_rows()))
+        n = len(self.runs)
+        d = kf.describe()
+        need = MIN_RUNS["plain_decay"]
+        out = dict(model=d["model"], has_replicates=bool(kf.has_replicates), t_now=rnd(t_now, 1), hours_per_run=rnd(hrs, 1),
+                   min_runs=need, activity=None, loss=None, runs=None, curve=None, cost=None, threshold=None, change=None, advice=[])
+        if "loss_per_day" not in d:
+            if not kf.has_replicates:
+                out.update(status="no_check", headline="Not known yet",
+                           text="Ageing can only be told apart from the chemistry by repeating a run: if the same settings "
+                                "give less conversion later, the catalyst has changed. No run has been repeated yet.")
+            elif n < need:
+                out.update(status="early", headline="Too early to say",
+                           text=f"A run has been repeated, but the model needs at least {need} runs before it will separate "
+                                f"ageing from the rate constants. The check runs below show what the repeat says by itself.")
+            else:
+                out.update(status="steady", headline="No ageing seen",
+                           text=f"The repeated run agrees with the first time within what the GC's error and the rate laws "
+                                f"allow, over {t_now:,.0f} h on stream. The advice treats the catalyst as stable.")
+            return out
+        dd = kf.split(kf.samples(400, np.random.default_rng(1)))["d"]          # activity loss rate, per hour
+        d_med, d_lo, d_hi = (float(v) for v in np.percentile(dd, [50, 10, 90]))
+        a_now = [float(v[0]) for v in kf.activity([t_now])]
+        a_runs = kf.activity(tos)
+        out["activity"] = dict(now=rnd(100 * a_now[0], 1), lo=rnd(100 * a_now[1], 1), hi=rnd(100 * a_now[2], 1))
+        out["loss"] = dict(per_day=rnd(100 * d["loss_per_day"], 2), lo=rnd(100 * d["loss_lo"], 2), hi=rnd(100 * d["loss_hi"], 2))
+        out["runs"] = dict(a=(100 * a_runs[0]).round(2).tolist(), lo=(100 * a_runs[1]).round(2).tolist(),
+                           hi=(100 * a_runs[2]).round(2).tolist())
+        if d_med <= 0:
+            out.update(status="breaking_in", headline="Still breaking in",
+                       text=f"Activity is rising about {-100 * d['loss_per_day']:.1f} % per day on stream. "
+                            f"The advice allows for it; nothing to do.")
+            return out
+        out.update(status="ageing", headline=f"About {100 * a_now[0]:.0f} % of a fresh bed",
+                   text=f"The catalyst is losing about {100 * d['loss_per_day']:.1f} % of its activity per day on stream "
+                        f"(likely {100 * d['loss_lo']:.1f} to {100 * d['loss_hi']:.1f} %). After {t_now:,.0f} h it is at about "
+                        f"{100 * a_now[0]:.0f} % of a fresh bed (likely {100 * a_now[1]:.0f} to {100 * a_now[2]:.0f} %). "
+                        f"Every prediction and the next suggestion already allow for it.")
+        a_min = self.min_activity / 100.0
+        t_thr = float(np.log(1.0 / a_min) / d_med)
+        horizon = float(min(max(2.0 * t_now, 1.25 * t_thr, 10.0 * hrs), 2000.0 * hrs))
+        tg = np.linspace(0.0, horizon, 61)
+        am, al, ah = kf.activity(tg)
+        out["curve"] = dict(t=tg.round(1).tolist(), a=(100 * am).round(2).tolist(), lo=(100 * al).round(2).tolist(),
+                            hi=(100 * ah).round(2).tolist())
+        left = t_thr - t_now
+        left_lo, left_hi = np.log(1.0 / a_min) / max(d_hi, 1e-12) - t_now, np.log(1.0 / a_min) / max(d_lo, 1e-12) - t_now
+        out["threshold"] = dict(pct=self.min_activity, hours=rnd(t_thr, 0), hours_left=rnd(left, 0),
+                                runs_left=int(max(left, 0.0) // hrs), runs_left_lo=int(max(left_lo, 0.0) // hrs),
+                                runs_left_hi=int(min(max(left_hi, 0.0) // hrs, 9999)), passed=bool(left <= 0))
+        q = out["threshold"]
+        limit_line = (f"It is already below the {self.min_activity:.0f} % you accept: plan the change of catalyst now." if left <= 0
+                      else f"At this pace it reaches the {self.min_activity:.0f} % you accept after about {t_thr:,.0f} h on stream: "
+                           f"about {q['runs_left']} more run(s) of {hrs:g} h (likely {q['runs_left_lo']} to {q['runs_left_hi']}).")
+        cost_line = None
+        # what the ageing costs at today's best settings, and the most profitable moment for a fresh bed
+        xb = X[ib]
+        t_end = float(min(max(np.log(50.0) / d_med, 2.0 * t_now, 10.0 * hrs), 2000.0 * hrs))     # down to about 2 % activity
+        tg2 = np.linspace(0.0, t_end, 241)
+        mu = np.asarray(adv.predict(np.repeat(xb[None], len(tg2), 0), t=tg2)[0], float)
+        p_fresh, p_now = float(mu[0]), float(np.interp(t_now, tg2, mu))
+        out["cost"] = dict(fresh=rnd(p_fresh, 2), now=rnd(p_now, 2), per_hour=rnd(p_fresh - p_now, 2),
+                           per_year=rnd((p_fresh - p_now) * self.hours, 0), run=ib + 1)
+        if p_fresh - p_now > 0.005:
+            cost_line = (f"At your best settings so far (run {ib + 1}) the bed now earns about {p_fresh - p_now:.2f} less per "
+                         f"hour than a fresh one would: {(p_fresh - p_now) * self.hours:,.0f} over a year of {self.hours:,.0f} h.")
+        if self.change_cost is None:
+            out["advice"].append(limit_line)
+            out["advice"].append("Enter what a change of catalyst costs to see the most profitable moment for it.")
+        else:
+            cum = np.concatenate([[0.0], np.cumsum(0.5 * (mu[1:] + mu[:-1]) * np.diff(tg2))])
+            avg = (cum[1:] - self.change_cost) / (tg2[1:] + self.change_hours)       # money per hour over one whole cycle
+            k = int(np.argmax(avg))
+            tau = float(tg2[1:][k])
+            never = k == len(avg) - 1
+            out["change"] = dict(cost=self.change_cost, hours_down=self.change_hours, best_hours=rnd(tau, 0),
+                                 best_runs=int(round(tau / hrs)), hours_left=rnd(tau - t_now, 0),
+                                 runs_left=int(max(tau - t_now, 0.0) // hrs), avg=rnd(float(avg[k]), 2),
+                                 activity_then=rnd(100 * float(np.exp(-d_med * tau)), 0), now=bool(tau <= t_now), never=bool(never),
+                                 t=tg2[1:].round(1).tolist()[::4], avg_curve=np.round(avg, 3).tolist()[::4])
+            lead = (f"With a change costing {self.change_cost:,.0f} and {self.change_hours:g} h of lost production, ")
+            if never:
+                out["advice"].append(lead + "a fresh bed does not pay within the time looked at: keep this one.")
+            elif tau <= t_now:
+                out["advice"].append(lead + f"the most profitable moment to change was after about {tau:,.0f} h on stream "
+                                            f"({out['change']['best_runs']} runs): that has passed, so change the catalyst now.")
+            else:
+                out["advice"].append(lead + f"the most profitable moment to change is after about {tau:,.0f} h on stream "
+                                            f"({out['change']['best_runs']} runs, activity about {out['change']['activity_then']:.0f} %): "
+                                            f"{out['change']['runs_left']} more run(s) from now. Changing earlier wastes catalyst; "
+                                            f"later, the lost product costs more than the new bed.")
+            if never or tau > t_now:
+                out["advice"].append((f"Your own limit of {self.min_activity:.0f} % has been passed already. By the money alone it still "
+                                      f"pays to run on; change now only if the limit is there for another reason."
+                                      if left <= 0 else limit_line))
+        if cost_line:
+            out["advice"].append(cost_line)
+        out["advice"].append("This assumes the catalyst goes on ageing at the pace seen so far. Hotter runs and more A in the "
+                             "feed usually age a catalyst faster, so keep doing check runs.")
+        return out
+
+    # ------------------------------------------------------------------ heat of reaction, for the page
+    def heat(self):
+        """The heat report of the reaction in use (smart/blocks.heat_report), kept until the reaction changes."""
+        key = self.chem_key()
+        if self._heat is None or self._heat[0] != key:
+            try:
+                self._heat = (key, finite(Bk.check(self.network)["heat"]))
+            except Exception:
+                self._heat = (key, None)
+        return self._heat[1]
+
+    # ------------------------------------------------------------------ what the model takes into account
+    def features(self):
+        """Every piece of physics and of reactor practice the advisor uses, with what it is doing in THIS
+        campaign.  state: 'on' = in use now, 'wait' = ready but needs data or a setting, 'off' = does not
+        apply to this reaction or advisor version."""
+        an = self.analysis
+        base = self._base()
+        ch = an["chemistry"] if an else None
+        n = len(self.runs)
+        out = []
+
+        def add(key, name, state, fact, where, how):
+            out.append(dict(key=key, name=name, state=state, fact=fact, where=where, how=how))
+
+        cards = self.cards()
+        add("balance", "Mass balance", "on",
+            f"{len(cards)} reaction(s) between {len(base.species) - 1} species and the inert: nothing is created or lost.",
+            "#reaction", "Every prediction obeys the reactions you built: what goes in comes out as product, by-product or unreacted feed.")
+        if ch:
+            j0 = next((j for j, r in enumerate(ch["reactions"]) if r["role"].startswith("wanted")), 0)
+            r0 = ch["reactions"][j0]
+            add("kinetics", "Rate laws and temperature", "on",
+                f"Fitted to your {n} runs. {r0['name']}: activation energy {r0['Ea']:.0f} kJ/mol (likely {r0['Ea_lo']:.0f} to {r0['Ea_hi']:.0f}).",
+                "#learned", "Reaction speeds follow rate laws with an Arrhenius temperature dependence. One GC reading teaches every reaction at once.")
+        else:
+            add("kinetics", "Rate laws and temperature", "wait", "Fitted as soon as you ask for advice (3 runs or more).",
+                "#learned", "Reaction speeds follow rate laws with an Arrhenius temperature dependence. One GC reading teaches every reaction at once.")
+        heat = self.heat()
+        hb = (heat or {}).get("blocks") or []
+        rev = [b for b in hb if b["reversible"]]
+        if rev:
+            b = rev[0]
+            fact = f"{b['equation']} {b['word']} ({b['dH_kJ']:+.0f} kJ/mol) and runs both ways"
+            fact += (f": above about {b['T90_C']:.0f} °C less than 90 % can react, whatever the catalyst." if b.get("T90_C") is not None
+                     else ": its equilibrium sets a ceiling the advisor does not try to beat.")
+        elif hb:
+            exo = sum(1 for b in hb if b["word"] == "gives off heat")
+            endo = sum(1 for b in hb if b["word"] == "takes in heat")
+            fact = (f"{exo} reaction(s) give off heat and {endo} take it in. None runs both ways here, so the heats are used "
+                    f"for the temperature rise only.")
+        else:
+            fact = "Set for every block of the reaction."
+        add("heat", "Heat of reaction and equilibrium", "on" if hb else "wait", fact, "#rx-heat",
+            "Each reaction gives off or takes in heat. For a reaction that runs both ways the heat fixes how its equilibrium "
+            "moves with temperature (van 't Hoff), a limit no catalyst can beat.")
+        dT = self.kpis()[3] if n else []
+        lim = self.spec.get("dT_ad")
+        top = f"Highest so far: {max(dT):.0f} K if no heat were removed. " if dT else ""
+        add("rise", "Temperature rise in the bed", "on" if lim else "wait",
+            top + (f"Only runs likely to stay under your limit of {lim:g} K are suggested." if lim
+                   else "No limit set: give one under 'Goals and limits' and the advisor keeps to it, with inert if needed."),
+            "#runs", "From the heats of reaction and each GC reading the model works out how much the gas would heat up with "
+                     "no cooling: the hot-spot risk an isothermal model cannot see.")
+        if ch and ch.get("K_C") is not None:
+            add("inhibition", "Product blocking the catalyst", "on",
+                f"Seen in your runs: the rates halve at about {1 / max(ch['K_C'], 1e-9):.1f} bar of product.", "#learned",
+                "The model tests whether the product slows the reactions by sitting on the catalyst sites, and how that changes with temperature.")
+        else:
+            add("inhibition", "Product blocking the catalyst", "wait",
+                "Not seen in your runs so far." if ch else "Looked for once there are 4 runs.", "#learned",
+                "The model tests whether the product slows the reactions by sitting on the catalyst sites, and how that changes with temperature.")
+        he = an["health"] if an else None
+        how_age = ("A repeated run shows whether the catalyst has lost activity. The model then fits the loss per day, allows "
+                   "for it in every prediction and says when a fresh bed would pay.")
+        if he and he["status"] == "ageing":
+            add("ageing", "Catalyst ageing", "on", f"Losing about {he['loss']['per_day']:.1f} % a day: now at about "
+                f"{he['activity']['now']:.0f} % of a fresh bed.", "#health", how_age)
+        elif he and he["status"] in ("steady", "breaking_in"):
+            add("ageing", "Catalyst ageing", "on", he["headline"] + f" over {he['t_now']:,.0f} h on stream.", "#health", how_age)
+        else:
+            add("ageing", "Catalyst ageing", "wait", "Needs a check run: repeat the first run of the bed.", "#health", how_age)
+        names = {"none": "physics alone", "gp": "Gaussian process", "nn": "neural networks", "direct": "neural network on its own"}
+        how_corr = ("Where your runs disagree with the physics, a correction is learned from the difference. v6 and v7 let "
+                    "several learners compete and trust each by how well it predicts runs it has not seen.")
+        if ch and ch.get("weights"):
+            add("correction", "Learning what the physics misses", "on",
+                "Say of each learner: " + ", ".join(f"{names.get(k, k)} {100 * v:.0f} %" for k, v in ch["weights"].items()) + ".",
+                "#learned", how_corr)
+        elif ch:
+            add("correction", "Learning what the physics misses", "on",
+                "A Gaussian process corrects the physics where your runs disagree with it (v5).", "#learned", how_corr)
+        else:
+            add("correction", "Learning what the physics misses", "wait", "Starts with the first advice.", "#learned", how_corr)
+        how_rep = ("After every run v7 asks whether its reactions still explain the GC readings and, on strong evidence, "
+                   "adds, removes or replaces one reaction.")
+        if self.version != "v7":
+            add("repair", "Checking the reactions themselves", "off", f"Not in {self.version}: choose v7 under Advisor.", "#learned", how_rep)
+        elif self.system == "custom":
+            add("repair", "Checking the reactions themselves", "off",
+                "Works with the two ready-made networks only; a reaction you built is taken as you built it.", "#learned", how_rep)
+        elif ch and ch.get("network"):
+            nw = ch["network"]
+            add("repair", "Checking the reactions themselves", "on",
+                (f"Changed {len(nw['revisions'])} time(s) in this campaign. " if nw["revisions"] else "") + (nw.get("check") or "Checked after every run."),
+                "#learned", how_rep)
+        else:
+            add("repair", "Checking the reactions themselves", "wait", "Checked each time you ask for advice.", "#learned", how_rep)
+        lumped = self.custom["lumped"] if self.system == "custom" else []
+        add("hidden", "Intermediates the GC cannot see", "on" if lumped else "off",
+            lumped[0] if lumped else "This reaction has none.", "#reaction",
+            "An intermediate that reacts away before the outlet is folded into the steps around it, so the model never needs a reading of it.")
+        add("operation", "How a real reactor is run", "on",
+            f"Catalyst fixed at {self.wcat:g} g, never a knob. Each knob moves at most one step per run, the feed stays above "
+            f"{MIN_TOTAL_FLOW:g} mL/min for the GC, and the inert flow is a knob of its own.", "#runs",
+            "Suggestions are runs an operator can really do next: one allowed step from the last run, inside the safe box.")
+        add("money", "Profit, not just yield", "on",
+            "Product value minus the cost of feed, inert, compression, catalyst and disposal of by-products, per hour."
+            + (f" Best run so far: {max(self.kpis()[0]):.1f} per hour." if n else ""), "#advice",
+            "The advisor steers by money per hour, so it will give up some conversion when the by-products cost more than the extra product earns.")
+        sp = []
+        if self.spec.get("S_C"):
+            sp.append(f"selectivity at least {self.spec['S_C']:g}")
+        if lim:
+            sp.append(f"temperature rise at most {lim:g} K")
+        add("specs", "Product and safety limits", "on" if sp else "wait",
+            ("Kept to: " + " and ".join(sp) + ".") if sp else "None set (optional).", "#advice",
+            "Only runs likely to meet your limits are suggested, judged over all the versions of the chemistry that fit your runs.")
+        how_plan = ("The advisor rolls its model several runs forward: a step that earns little now is taken when it opens a better "
+                    "region and there are enough runs left to cash it in.")
+        if an:
+            pl = an["plan"]
+            add("planner", "Planning several runs ahead", "on",
+                f"{self.remaining} run(s) left. The best point the model sees is {pl['steps_away']} step(s) from your last run.", "#advice", how_plan)
+            nx = an["next"]
+            add("uncertainty", "Honest error bars", "on",
+                f"The next run is expected to earn {nx['pred']:.1f} per hour (likely {nx['lo']:.1f} to {nx['hi']:.1f}).", "#advice",
+                "Every prediction comes with a range, from the chemistries that fit your runs and the GC's own error, checked against the advisor's past misses.")
+        else:
+            add("planner", "Planning several runs ahead", "wait", f"{self.remaining} run(s) left to plan with.", "#advice", how_plan)
+            add("uncertainty", "Honest error bars", "wait", "Shown with every piece of advice.", "#advice",
+                "Every prediction comes with a range, from the chemistries that fit your runs and the GC's own error, checked against the advisor's past misses.")
+        return out
 
     # ------------------------------------------------------------------ exports
     def export_log(self):
         species = self.species()
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["run"] + LOG_COLS + [f"gc_{s}" for s in species] + ["hours_h"])
+        w.writerow(["run"] + LOG_COLS + [f"gc_{s}" for s in species] + ["hours_h", "fresh_bed"])
         for i, r in enumerate(self.runs, 1):
             w.writerow([i, r["P"], r["VA"], r["VB"], r["VI"], round(C(r["T"]), 2), r["W"]] + [round(v, 5) for v in r["gc"]]
-                       + [round(r.get("hours", HOURS_PER_RUN), 2)])
+                       + [round(r.get("hours", HOURS_PER_RUN), 2), int(bool(i > 1 and r.get("fresh")))])
         return buf.getvalue()
 
     def export_next(self):
@@ -1432,6 +1842,7 @@ ROUTES = {
     "/api/mech/check": BUILDER.check, "/api/mech/preview": BUILDER.preview, "/api/mech/start": BUILDER.start,
     "/api/mech/stop": BUILDER.stop, "/api/mech/analyse": BUILDER.analyse, "/api/mech/next_run": BUILDER.next_run,
     "/api/blocks/check": blocks_check, "/api/blocks/use": CAMP.use_network,
+    "/api/catalyst": CAMP.catalyst, "/api/check_run": CAMP.check_run,
 }
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
         ".svg": "image/svg+xml", ".png": "image/png"}

@@ -53,7 +53,7 @@ import types
 import numpy as np
 from . import discovery as D
 from . import mechanisms as M
-from .systems import R, T_REF, theta_from
+from .systems import R, T_REF, theta_from, base_case, LOW, HIGH
 
 FEEDS = ("A", "B")
 WANTED = "C"
@@ -300,6 +300,89 @@ def _resolve(net):
     return comp, H, S, order, stuck, first
 
 
+HEAT_SMALL = 5e3          # J/mol: a block with less than this is said to give "hardly any heat"
+HEAT_CHOICES = dict(exo=-80.0, endo=80.0, neutral=0.0)     # kJ/mol offered by the page when only the direction is known
+CP_GAS = 35.0             # J/mol/K, as ReactionSystem.CP_GAS (the adiabatic temperature rise)
+
+
+def heat_word(dH):
+    """The direction of a heat of reaction (J/mol) in plain words."""
+    return "gives off heat" if dH < -HEAT_SMALL else "takes in heat" if dH > HEAT_SMALL else "hardly any heat"
+
+
+def equilibrium_ceiling(b, dH, dS, T, P, y_inert=0.0):
+    """The largest fraction of a block's reactants that can react at temperature(s) T (K): the equilibrium of
+    the block on its own, starting from its reactants in the proportions it uses them, at P bar with a mole
+    fraction y_inert of inert in the feed.  The law of mass action in partial pressures (bar), as in the rate
+    laws:  product of p_products / product of p_reactants = K(T) = exp(-dH / RT + dS / R)."""
+    T = np.atleast_1d(np.asarray(T, float))
+    lnK = -dH / (R * T) + dS / R
+    cnt = [b["reacts"].count(sp) for sp in sorted(set(b["reacts"]))]
+    n_r, n_p = len(b["reacts"]), 1 + bool(b.get("releases"))
+    n_i = n_r * y_inert / max(1.0 - y_inert, 1e-9)
+    lo, hi = np.full(T.shape, 1e-12), np.full(T.shape, 1.0 - 1e-12)
+    for _ in range(60):                                  # bisection: the quotient rises steadily with the extent
+        x = 0.5 * (lo + hi)
+        tot = n_r * (1.0 - x) + n_p * x + n_i
+        lnQ = n_p * np.log(x * P / tot) - sum(c * np.log(c * (1.0 - x) * P / tot) for c in cnt)
+        up = lnQ < lnK
+        lo, hi = np.where(up, x, lo), np.where(up, hi, x)
+    return 0.5 * (lo + hi)
+
+
+def heat_report(net, order, H, S):
+    """What the heat of reaction of every block means, for the page: the direction in words, the temperature
+    rise it causes, and for a reversible block the equilibrium ceiling over the temperature range of the
+    reactor (at the base-case pressure and dilution)."""
+    P0, VA0, VB0, VI0, _ = base_case(0)
+    tot = VA0 + VB0 + VI0
+    yA, yI = VA0 / tot, VI0 / tot
+    Tg = np.linspace(LOW[4], HIGH[4], 41)
+    c = lambda t: t - 273.15
+    out = dict(P=float(P0), y_inert=round(float(yI), 3), T_C=[round(float(c(t)), 1) for t in Tg], blocks=[], any_reversible=False)
+    for j, b in enumerate(net["blocks"]):
+        if j not in order:
+            continue
+        dH, dS = _thermo(b, H, S)
+        word = heat_word(dH)
+        item = dict(n=j + 1, equation=equation(b), dH_kJ=round(dH / 1000.0, 1), word=word, reversible=bool(b["reversible"]),
+                    role=card(net, j)["role"], rise_10=round(float(0.10 * yA * (-dH) / CP_GAS), 0))
+        kj = f"{dH / 1000.0:+.0f} kJ/mol"
+        if b["reversible"]:
+            x = equilibrium_ceiling(b, dH, dS, Tg, P0, yI)
+            item["ceiling"] = [round(float(100 * v), 1) for v in x]
+            x_lo, x_hi = 100 * x[0], 100 * x[-1]
+            cross = np.nonzero((x[:-1] - 0.9) * (x[1:] - 0.9) < 0)[0]
+            if len(cross):
+                i = int(cross[0])
+                item["T90_C"] = round(float(c(Tg[i] + (0.9 - x[i]) / (x[i + 1] - x[i]) * (Tg[i + 1] - Tg[i]))), 0)
+            pct = lambda v: "over 99 %" if v > 99.4 else "under 1 %" if v < 0.6 else f"{v:.0f} %"
+            ends = (f"at {P0:g} bar at most {pct(x_lo)} of its reactants can react at {c(Tg[0]):.0f} °C and "
+                    f"{pct(x_hi)} at {c(Tg[-1]):.0f} °C")
+            if word == "gives off heat":
+                item["sentence"] = (f"Gives off heat ({kj}) and runs both ways, so heating pushes it back: {ends}. "
+                                    f"The advisor knows this ceiling, so it does not chase conversion with temperature.")
+            elif word == "takes in heat":
+                item["sentence"] = (f"Takes in heat ({kj}) and runs both ways, so heating pushes it forward: {ends}. "
+                                    f"The advisor knows it needs heat to go far.")
+            else:
+                item["sentence"] = (f"Hardly any heat ({kj}): it runs both ways but its equilibrium barely moves with "
+                                    f"temperature ({ends}).")
+            out["any_reversible"] = True
+        elif word == "gives off heat":
+            item["sentence"] = (f"Gives off heat ({kj}): it warms the bed, about {item['rise_10']:.0f} K for every 10 % of "
+                                f"the A fed (base case) that goes through this block, if none of the heat is removed. "
+                                f"It runs one way, so temperature only changes its speed.")
+        elif word == "takes in heat":
+            item["sentence"] = (f"Takes in heat ({kj}): it cools the bed, about {-item['rise_10']:.0f} K for every 10 % of "
+                                f"the A fed (base case) that goes through this block. It runs one way, so temperature only "
+                                f"changes its speed.")
+        else:
+            item["sentence"] = f"Hardly any heat ({kj}): it neither warms nor cools the bed noticeably."
+        out["blocks"].append(item)
+    return out
+
+
 def _thermo(b, H, S):
     dH = H[b["gives"]] + (H[b["releases"]] if b["releases"] else 0.0) - sum(H[s] for s in b["reacts"])
     dS = S[b["gives"]] + (S[b["releases"]] if b["releases"] else 0.0) - sum(S[s] for s in b["reacts"])
@@ -428,14 +511,15 @@ def check(net):
         if j in order:
             dH, dS = _thermo(b, H, S)
             k, Ea = kinetics(net, j)
-            row.update(sentence=sentence(net, b), dH_kJ=round(dH / 1000.0, 1), dS_J=round(dS, 1),
+            row.update(sentence=sentence(net, b), dH_kJ=round(dH / 1000.0, 1), dS_J=round(dS, 1), heat=heat_word(dH),
                        K_300C=float(np.exp(np.clip(-dH / (R * T_SHOW) + dS / R, -60, 60))) if b["reversible"] else None,
                        thermo_free=first.get(b["gives"]) == j, k_used=k, Ea_used=Ea / 1000.0, kind=_kind(net, b))
         rows.append(row)
     ready = bool(blocks) and not errors and not todo
     out = dict(network=net, ready=ready, errors=errors, todo=todo, notes=notes, species=sp_rows, blocks=rows,
                next=next_names(net), balance=[f"{r['name']} = {r['formula']}" for r in sp_rows if r["role"] != "feed"],
-               suggestions=suggestions(net, comp), text=network_text(net), advisor=None, mechanism=None)
+               suggestions=suggestions(net, comp), text=network_text(net), advisor=None, mechanism=None,
+               heat=heat_report(net, order, H, S))
     if ready:
         out["mechanism"] = to_mechanism(net)
         try:
