@@ -23,6 +23,15 @@ Nested model classes are fitted and the data choose between them (v5):
     inhib_T       + the adsorption heat itself fitted                             (+1: e >= 0)
     decay         + catalyst activity exp(-d t) with t the time-on-stream in hours before the
                   run (d < 0 = break-in, d > 0 = deactivation)               (+1: d)
+    decay_n       + the ORDER of the ageing: da/dt = -d a^n, n = 1 + q >= 1, so
+                  a(t) = (1 + q d t)^(-1/q); q = 0 is the exponential above.  A catalyst that
+                  sinters loses activity fast at first and then ever more slowly (n about 2 to
+                  4), which the exponential cannot follow.                    (+1: q >= 0)
+                  NOT in the default ladder (every earlier result is reproduced without it):
+                  pass models=AGEING_MODELS.  Tried only when one set point has been run at
+                  FOUR different times or more (the original and three check runs): two points
+                  cannot show a curve and three fix it exactly, noise included.  n is kept
+                  between 1 and 5.
 
 The choice is by BIC (chi2 weighted by the GC's own noise + p ln n), so an extra parameter is
 only kept when it buys a clear improvement of the fit.  The advisor then reports what the
@@ -52,11 +61,36 @@ PRIOR_SD_D = 0.02 / 24.0               # prior sd of the decay rate per hour (2 
 HOURS_PER_RUN = 24.0                   # default time-on-stream of one run when the log has no hours
 # extra parameters of each model, in this order: [ln K_C, e, d]
 MODELS = {"plain": [], "inhib": ["lnK"], "inhib_T": ["lnK", "e"], "decay": ["lnK", "e", "d"],
-          "plain_decay": ["d"]}
-MIN_RUNS = {"plain": 1, "inhib": 4, "inhib_T": 6, "decay": 8, "plain_decay": 8}
-_PRIOR_MEAN = {"lnK": PRIOR_LNK, "e": PRIOR_E, "d": 0.0}
-_PRIOR_SD = {"lnK": PRIOR_SD_LNK, "e": PRIOR_SD_E, "d": PRIOR_SD_D}
-_LOWER = {"lnK": -np.inf, "e": 0.0, "d": -np.inf}
+          "plain_decay": ["d"], "decay_n": ["lnK", "e", "d", "q"], "plain_decay_n": ["d", "q"]}
+MIN_RUNS = {"plain": 1, "inhib": 4, "inhib_T": 6, "decay": 8, "plain_decay": 8, "decay_n": 10, "plain_decay_n": 10}
+DEFAULT_MODELS = ("plain", "inhib", "inhib_T", "decay", "plain_decay")        # v5 to v7 as benchmarked
+AGEING_MODELS = DEFAULT_MODELS + ("decay_n", "plain_decay_n")                 # + the order of the ageing (the web page)
+PRIOR_Q, PRIOR_SD_Q = 1.0, 2.0         # prior on q = order - 1: second order, anything from 1 to about 5 plausible
+_PRIOR_MEAN = {"lnK": PRIOR_LNK, "e": PRIOR_E, "d": 0.0, "q": PRIOR_Q}
+_PRIOR_SD = {"lnK": PRIOR_SD_LNK, "e": PRIOR_SD_E, "d": PRIOR_SD_D, "q": PRIOR_SD_Q}
+_LOWER = {"lnK": -np.inf, "e": 0.0, "d": -np.inf, "q": 0.0}
+_UPPER = {"q": 4.0}                    # order of the ageing at most 5
+MIN_TIMES_FOR_ORDER = 4                # visits of one set point before the order of the ageing is fitted
+ORDER_EVIDENCE = 0                     # extra BIC parameters charged for the order (0 = the plain count)
+
+
+def ln_activity(d, q, t):
+    """ln of the activity after t hours on stream for da/dt = -d a^(1 + q), a(0) = 1:
+    -d t for q = 0 (the same share lost every hour), -ln(1 + q d t) / q otherwise."""
+    d, q, t = np.broadcast_arrays(np.asarray(d, float), np.asarray(q, float), np.asarray(t, float))
+    small = q < 1e-6
+    qq = np.where(small, 1.0, q)
+    return np.where(small, -d * t, -np.log(np.maximum(1.0 + qq * d * t, 1e-9)) / qq)
+
+
+def time_to_activity(a, d, q):
+    """Hours on stream at which the activity has fallen to a (0 < a < 1); inf if it never does."""
+    d, q = np.broadcast_arrays(np.asarray(d, float), np.asarray(q, float))
+    small = q < 1e-6
+    qq = np.where(small, 1.0, q)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t = np.where(small, np.log(1.0 / a) / d, (a ** (-qq) - 1.0) / (qq * d))
+    return np.where(d > 0, t, np.inf)
 
 
 class KineticFit:
@@ -73,7 +107,7 @@ class KineticFit:
     kf.describe()                   what the data say about inhibition and deactivation
     """
 
-    def __init__(self, system, a_spec=A_SPEC, seed=0, models=("plain", "inhib", "inhib_T", "decay", "plain_decay")):
+    def __init__(self, system, a_spec=A_SPEC, seed=0, models=DEFAULT_MODELS):
         self.S = system
         self.a_spec = float(a_spec)
         self.nr = system.nr
@@ -106,7 +140,7 @@ class KineticFit:
     def bounds(self, model):
         ex = self.extras(model)
         lb = np.r_[np.full(self.pk, -np.inf), [_LOWER[e] for e in ex]]
-        return lb, np.full(len(lb), np.inf)
+        return lb, np.r_[np.full(self.pk, np.inf), [_UPPER.get(e, np.inf) for e in ex]]
 
     def split(self, thetas, model=None):
         """Parameter rows (m, p) -> dict with kin (m, 2 n_r) and, when the model has them,
@@ -148,7 +182,8 @@ class KineticFit:
             K = np.exp(parts["lnK"] + e * (T_REF / T - 1.0))
         if "d" in parts and t is not None:
             tt = np.broadcast_to(np.asarray(t, float), (n,))
-            kin[:, 0::2] -= (parts["d"] * tt)[:, None]        # activity exp(-d t) scales every rate constant
+            # the activity scales every rate constant: exp(-d t), or (1 + q d t)^(-1/q) with a fitted order
+            kin[:, 0::2] += ln_activity(parts["d"], parts["q"] if "q" in parts else 0.0, tt)[:, None]
         return self.S.simulate(P, VA, VB, VI, W, T, theta=kin, groups=groups, a_spec=self.a_spec, inhib=K)
 
     def predict_gc(self, phys6, theta=None, t=None):
@@ -214,6 +249,14 @@ class KineticFit:
         return False
 
     @staticmethod
+    def most_repeats(phys, tol=0.02):
+        """The largest number of runs that share one set point (within tol of each knob's range)."""
+        ph = np.atleast_2d(np.asarray(phys, float))[:, :5]
+        from .systems import LOW, HIGH
+        z = (ph - LOW) / (HIGH - LOW)
+        return int(max(np.sum(np.max(np.abs(z - z[i]), 1) <= tol) for i in range(len(z)))) if len(z) else 0
+
+    @staticmethod
     def time_on_stream(hours):
         """Cumulative hours before each run from the duration of every run."""
         h = np.asarray(hours, float)
@@ -258,8 +301,12 @@ class KineticFit:
         # activity can only be told apart from the kinetics by REPEATING a set point later on,
         # so the decay models are only tried when the log holds such a replicate pair.
         self.has_replicates = self.replicates(phys)
-        for base_model, model in (("plain", "inhib"), ("inhib", "inhib_T"), ("inhib_T", "decay"), ("plain", "plain_decay")):
+        curve = self.has_replicates and self.most_repeats(phys) >= MIN_TIMES_FOR_ORDER    # the order needs a curve
+        for base_model, model in (("plain", "inhib"), ("inhib", "inhib_T"), ("inhib_T", "decay"), ("plain", "plain_decay"),
+                                  ("decay", "decay_n"), ("plain_decay", "plain_decay_n")):
             if "d" in MODELS[model] and not self.has_replicates:
+                continue
+            if "q" in MODELS[model] and not curve:
                 continue
             if model in self.models and n >= MIN_RUNS[model] and base_model in fits:
                 extend(base_model, model)
@@ -271,6 +318,7 @@ class KineticFit:
         self.scores = {}
         for m, (res, r, _) in fits.items():
             p = self.pk + len(MODELS[m]) + ("d" in MODELS[m])    # a drift claim must be clearly supported
+            p += ORDER_EVIDENCE * ("q" in MODELS[m])             # ... and a claim about its order more clearly still
             chi2 = float(np.sum((r[:n_data] * w) ** 2))
             self.scores[m] = float(chi2 + p * np.log(n_data))
         self.model = min(self.scores, key=self.scores.get)
@@ -314,7 +362,8 @@ class KineticFit:
         if "d" not in parts:
             one = np.ones_like(t)
             return one, one.copy(), one.copy()
-        a = np.exp(-np.outer(parts["d"], t))
+        q = parts["q"] if "q" in parts else np.zeros_like(parts["d"])
+        a = np.exp(ln_activity(parts["d"][:, None], q[:, None], t[None, :]))
         return np.median(a, 0), np.percentile(a, 10, 0), np.percentile(a, 90, 0)
 
     def describe(self, rng=None, T=None):
@@ -339,4 +388,7 @@ class KineticFit:
             out.update(loss_per_day=float(np.median(loss)), loss_lo=float(np.percentile(loss, 10)),
                        loss_hi=float(np.percentile(loss, 90)),
                        t_total=float(self.t_rows[-1] + self.hours[-1]) if self.t_rows is not None else 0.0)
+            if "q" in parts:                                    # the order of the ageing, n = 1 + q
+                n_ = 1.0 + parts["q"]
+                out.update(order=float(np.median(n_)), order_lo=float(np.percentile(n_, 10)), order_hi=float(np.percentile(n_, 90)))
         return out

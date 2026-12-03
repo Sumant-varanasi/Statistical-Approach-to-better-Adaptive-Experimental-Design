@@ -175,8 +175,9 @@ def main():
     res_a = "not run yet"
     if ag:
         c6 = ag[max(ag, key=lambda k: ag[k]["points"])]
-        res_a = (f"NOT GOOD. The twin's law (the same share lost every day) expects 30 % activity on day {c6['laws']['exponential']['day_30pct_forecast']:.0f}; "
-                 f"the catalyst really got there on day {c6['day_first_below_30pct']:.0f}. A law with a fitted order expects day {c6['laws']['order_n']['day_30pct_forecast']:.0f}.")
+        res_a = (f"FAILED AT FIRST, NOW GOOD. The twin's first law (the same share lost every day) expects 30 % activity on day "
+                 f"{c6['laws']['exponential']['day_30pct_forecast']:.0f}; the catalyst really got there on day {c6['day_first_below_30pct']:.0f}. "
+                 f"The twin now also fits the order of the ageing and then expects day {c6['laws']['order_n']['day_30pct_forecast']:.0f}.")
     table = [
         ("Methane coupling", f"=COUNTA('Methane coupling'!A{first}:A{last})", "Oxidative coupling of methane in a fixed bed: 10 catalysts x 216 conditions (temperature, flows of CH4, O2 and Ar) with the yields of C2H6, C2H4, CO, CO2",
          "Nguyen et al., ACS Catal. 2020, 10, 921-932, doi 10.1021/acscatal.9b04293", "Free download; cite the paper; NOT for redistribution",

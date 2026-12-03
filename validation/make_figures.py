@@ -129,7 +129,8 @@ def ageing():
     ax.axhline(30, color=INK2, lw=1, ls=(0, (2, 3)))
     ax.text(t.max() + 93, 31.5, "30 % of fresh", ha="right", color=INK2, fontsize=9)
     tt = np.linspace(0, t.max(), 300)
-    names = dict(exponential="the twin's law (the same share lost every day)", second_order="second-order law", order_n="law with a fitted order")
+    names = dict(exponential="the twin's first law (the same share lost every day)", second_order="second-order law",
+                 order_n="the twin's law now (order of the ageing fitted)")
     ends, keys = [], ("exponential", "second_order", "order_n")
     for k in keys:
         ends.append(100 * LAWS[k][0](np.array([t.max()]), row["laws"][k]["params_early"])[0])
@@ -153,7 +154,7 @@ def ageing():
     print("wrote validation_ageing.png")
 
 
-def _replay_panel(ax, s, order, names, colours, shade, pass_at=90.0):
+def _replay_panel(ax, s, order, names, colours, shade, pass_at=90.0, hero="advisor", dashed=()):
     """Runs done against the best yield found (% of the best there is), one line per method."""
     n = s["budget"]
     x = np.arange(1, n + 1)
@@ -166,7 +167,8 @@ def _replay_panel(ax, s, order, names, colours, shade, pass_at=90.0):
     ys = np.clip(ends.mean() + (rank - (len(order) - 1) / 2) * span * 0.075, None, 100.5 - (len(order) - 1 - rank) * span * 0.075)
     for j, k in enumerate(order):
         cv = s["methods"][k]["curve"]
-        ax.plot(x, cv, color=colours[k], lw=2.4 if k == "advisor" else 2, marker="o", ms=3.5, mec=SURFACE, mew=0.8, zorder=5 if k == "advisor" else 3)
+        ax.plot(x, cv, color=colours[k], lw=2.6 if k == hero else 1.8, marker=None if k in dashed else "o", ms=3.5, mec=SURFACE, mew=0.8,
+                zorder=5 if k == hero else 3, ls=(0, (4, 2)) if k in dashed else "-")
         ax.plot([n + 0.15, n + 0.8], [cv[-1], ys[j]], color=colours[k], lw=1.2, clip_on=False)
         ax.text(n + 0.95, ys[j], f"{names[k]}  {cv[-1]:.0f} %", color=INK, va="center", fontsize=8.5, bbox=dict(facecolor=SURFACE, edgecolor="none", pad=1.2), zorder=6)
     ax.set_xlim(0.5, n + 0.5 + n * 0.62)
@@ -174,7 +176,7 @@ def _replay_panel(ax, s, order, names, colours, shade, pass_at=90.0):
     ax.set_ylim(np.floor(lo / 10) * 10, 102)
     ax.set_xlabel("runs done")
     ax.grid(axis="x", visible=False)
-    cv = s["methods"]["advisor"]["curve"]
+    cv = s["methods"][hero]["curve"]
     return next((i + 1 for i, v in enumerate(cv) if v >= pass_at), None)
 
 
@@ -183,18 +185,21 @@ def three():
     if not (o and m and a):
         return print("the three-data-set figure needs ocm_replay, methanol_replay and ageing_kaps results")
     from ageing_kaps import LAWS
-    col = dict(advisor=C[0], gp_ei=C[1], advisor_no_heat=C[2], ofat=C[3], random=C[4])
+    col = dict(advisor=C[0], advisor_v7=C[0], gp_ei=C[1], advisor_no_heat=C[2], ofat=C[3], random=C[4])
+    v7 = "advisor_v7" in o["methods"]                       # the page's default advisor, when it has been replayed
     fig, axs = plt.subplots(1, 3, figsize=(15.6, 4.9), gridspec_kw=dict(width_ratios=[1.12, 1.12, 1.0]))
     # ---- 1. methane coupling
-    r1 = _replay_panel(axs[0], o, [k for k in ("advisor", "gp_ei", "ofat", "random") if k in o["methods"]],
-                       dict(advisor="our advisor", gp_ei="standard optimiser,\nno chemistry", ofat="one knob at a time", random="random choice"), col, 5)
+    r1 = _replay_panel(axs[0], o, [k for k in ("advisor_v7", "advisor", "gp_ei", "ofat", "random") if k in o["methods"]],
+                       dict(advisor_v7="our advisor (v7, the page's)", advisor="our advisor (v5)" if v7 else "our advisor",
+                            gp_ei="standard optimiser,\nno chemistry", ofat="one knob at a time", random="random choice"), col, 5,
+                       hero="advisor_v7" if v7 else "advisor", dashed=("advisor",) if v7 else ())
     axs[0].set_ylabel("best yield found so far, % of the best there is")
     axs[0].set_title(f"1. Methane coupling: {len(o['catalysts'])} catalysts, 216 measured conditions each\n"
-                     + (f"our advisor passes 90 % of the best yield at run {r1}; the others have not by run {o['budget']}" if r1 else "no method passes 90 %"),
+                     + (f"our advisor passes 90 % of the best yield at run {r1}; the methods without chemistry have not by run {o["budget"]}" if r1 else "no method passes 90 %"),
                      loc="left", fontsize=10, color=INK)
     # ---- 2. methanol synthesis
     r2 = _replay_panel(axs[1], m, [k for k in ("advisor", "advisor_no_heat", "gp_ei", "random") if k in m["methods"]],
-                       dict(advisor="our advisor", advisor_no_heat="our advisor, not told\nthe heats of reaction", gp_ei="standard optimiser,\nno chemistry", random="random choice"), col, 5)
+                       dict(advisor="our advisor (v5)", advisor_no_heat="our advisor, not told\nthe heats of reaction", gp_ei="standard optimiser,\nno chemistry", random="random choice"), col, 5)
     others = [k for k in ("gp_ei", "random") if next((i for i, v in enumerate(m["methods"][k]["curve"]) if v >= 90.0), None) is None]
     axs[1].set_title(f"2. Methanol synthesis: {m['pool']} measured runs, {m['seeds']} starting sets\n"
                      + (f"our advisor passes 90 % of the best yield at run {r2}" if r2 else f"our advisor reaches {m['methods']['advisor']['curve'][-1]:.0f} % by run {m['budget']}"),
@@ -209,7 +214,7 @@ def three():
     tt = np.linspace(0, t.max(), 300)
     ax.axvspan(0, 30, color=INK, alpha=0.05, lw=0)
     ax.axhline(30, color=INK2, lw=1, ls=(0, (2, 3)))
-    for k, c, lab in (("exponential", C[0], "our ageing law"), ("order_n", C[2], "law with a fitted order")):
+    for k, c, lab in (("exponential", C[1], "our first ageing law"), ("order_n", C[0], "our ageing law now (order fitted)")):
         ax.plot(tt, 100 * LAWS[k][0](tt, row["laws"][k]["params_early"]), color=c, lw=2, label=f"{lab}: 30 % on day {row['laws'][k]['day_30pct_forecast']:.0f}")
     ax.scatter(t, act, s=22, color=INK, edgecolor=SURFACE, linewidth=0.7, zorder=4, label=f"measured: 30 % on day {row['day_first_below_30pct']:.0f}")
     ax.set_xlim(0, t.max() + 4)
@@ -219,7 +224,9 @@ def three():
     ax.text(15, 3, "fitted on\nthese 30 days", ha="center", color=INK2, fontsize=8.5)
     ax.legend(loc="upper right", fontsize=8.5, handlelength=1.6)
     ax.grid(axis="x", visible=False)
-    ax.set_title("3. Catalyst ageing: not an optimisation, an activity record\nour law fails: it expects the catalyst worn out far too early", loc="left", fontsize=10, color=INK)
+    ax.set_title("3. Catalyst ageing: an activity record, not an optimisation\n"
+                 f"30 % activity: first law day {row['laws']['exponential']['day_30pct_forecast']:.0f}, fixed law day "
+                 f"{row['laws']['order_n']['day_30pct_forecast']:.0f}, real day {row['day_first_below_30pct']:.0f}", loc="left", fontsize=10, color=INK)
     fig.tight_layout(w_pad=2.2)
     fig.savefig(os.path.join(FIG, "validation_three_datasets.png"), dpi=170)
     plt.close(fig)

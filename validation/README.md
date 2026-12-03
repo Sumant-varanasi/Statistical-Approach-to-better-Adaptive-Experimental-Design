@@ -32,7 +32,10 @@ python validation/fetch_data.py        # four small downloads into validation/da
 | `ocm_replay.py --fit` | Do four simple reactions describe a real catalyst's 216 runs? | 1 min |
 | `ocm_replay.py` | Would the advisor have found the best conditions of a real reactor sooner than plain Bayesian optimisation, the one-factor-at-a-time routine or random choice? | about 30 min on 12 cores |
 | `methanol_equilibrium.py` | Does knowing the heat of reaction help on a real reactor? | 3 min |
-| `ageing_kaps.py` | Does the twin's ageing law describe a real catalyst? | seconds |
+| `methanol_replay.py` | The advisor replayed on the same methanol runs: 5 first runs at low pressure, then 10 chosen | about 10 min on 10 cores |
+| `ageing_kaps.py` | Does the twin's ageing law describe a real catalyst? (first law: no; with the order of the ageing fitted: yes) | seconds |
+| `ocm_replay.py --methods advisor,advisor_v6,advisor_v7,physics_only,gp_ei,ofat,random` | Which version of the advisor is steadiest on real data? | about 1 h on 16 cores |
+| `make_tested_data_sheet.py` | Writes the rows that were used into one workbook, `validation/data/tested_datasets.xlsx` (not in git) | seconds |
 | `make_figures.py` | Draws `figures/validation_*.png` from the results | seconds |
 
 Each script writes `validation/results/<name>/summary.md` and `summary.json`. Each one sets the
@@ -47,6 +50,7 @@ the rig of its data set before the advisor is imported; nothing in `smart/` is c
 - **Oxygen was not measured** in the methane-coupling data. It is worked out from the products with
   the stoichiometry of the model, so the model is never contradicted on oxygen.
 - **Thirty campaigns on ten similar catalysts of one study** is a first check, not a benchmark.
-- **The ageing check fails**, and is reported as such: the real catalyst ages fast at first and
-  then slowly, which the twin's law cannot follow.
+- **The ageing check failed at first**: the real catalyst ages fast at first and then slowly, which
+  the twin's first law (the same share lost every day) cannot follow. The twin now also fits the
+  order of the ageing; the check scores the twin's own function and its rule for choosing it.
 - Ideal-gas partial pressures are used at 20–50 bar in the methanol check, as everywhere in the twin.

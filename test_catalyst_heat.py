@@ -11,6 +11,8 @@ change) and of the list of what the model takes into account.
      catalyst is called stable, the when-to-change rule, a fresh bed
   4. plain-word refusals
   5. what the model takes into account: every entry has a state and a fact
+  6. the order of the ageing: the law, the virtual catalyst that ages fast at first and then slowly,
+     the fit that finds it from check runs, and nothing changing where it is not asked for
 """
 import sys
 import warnings
@@ -22,7 +24,7 @@ if hasattr(sys.stdout, "reconfigure"):
 warnings.filterwarnings("ignore")
 from smart import blocks as Bk
 from smart.systems import SYSTEMS, R, LOW, HIGH, physical, scale, screening_runs, base_case
-from smart.kinetics import KineticFit
+from smart.kinetics import KineticFit, DEFAULT_MODELS, AGEING_MODELS, MIN_TIMES_FOR_ORDER, ln_activity, time_to_activity
 from smart.advisor import SmartAdvisor, VirtualReactor, profit_from_gc
 import reactor_ui as U
 
@@ -245,6 +247,101 @@ check("a reaction with a hidden intermediate: that entry is in use, the network 
       gb["hidden"]["state"] == "on" and gb["repair"]["state"] == "off" and "built" in gb["repair"]["fact"])
 G.settings(dict(spec=dict(dT_ad=60)))
 check("a limit on the temperature rise switches that entry on", {f["key"]: f for f in G.state()["features"]}["rise"]["state"] == "on")
+
+# =================================================================================== 6. the order of the ageing
+print("\n6. The order of the ageing (fast at first, then slower)")
+tt = np.array([0.0, 50.0, 400.0])
+check("the law: order 1 is exp(-d t), order 2 is 1 / (1 + d t), and a tiny step away from order 1 changes nothing",
+      np.allclose(np.exp(ln_activity(0.01, 0.0, tt)), np.exp(-0.01 * tt)) and np.allclose(np.exp(ln_activity(0.01, 1.0, tt)), 1 / (1 + 0.01 * tt))
+      and np.allclose(ln_activity(0.01, 1e-7, tt), ln_activity(0.01, 0.0, tt), atol=1e-6))
+ok = all(abs(float(np.exp(ln_activity(0.004, q, float(time_to_activity(a_, 0.004, q))))) - a_) < 1e-9 for q in (0.0, 1.0, 2.5) for a_ in (0.7, 0.3))
+check("the time to reach an activity is the inverse of the law; a catalyst that does not age never gets there",
+      ok and np.isinf(time_to_activity(0.5, 0.0, 1.0)) and np.isinf(time_to_activity(0.5, -0.001, 0.0)))
+xb = scale(base_case(0))[0]
+v1, v3 = VirtualReactor("complex", seed=0, deactivation=0.05 / 24), VirtualReactor("complex", seed=0, deactivation=0.05 / 24, deact_order=3.0)
+r = v1.loss_rate(xb)
+for _ in range(20):
+    v1.run(xb)
+    v3.run(xb)
+check("virtual reactor: order 1 loses the same share every run (as before), order 3 follows (1 + 2 r t)^(-1/2) and ages more slowly later",
+      abs(v1.activity() - np.exp(-r * 480)) < 1e-9 and abs(v3.activity() - (1 + 2 * r * 480) ** -0.5) < 1e-9 and v3.activity() > v1.activity())
+check("the default kinetic ladder is the benchmarked one: the order of the ageing is only fitted when asked for",
+      KineticFit(S).models == DEFAULT_MODELS and "decay_n" not in DEFAULT_MODELS and SmartAdvisor("complex").kin.models == DEFAULT_MODELS)
+
+
+def aged_log(order, rate, n_runs, seed=0, every=4):
+    """A log on a virtual catalyst of the given ageing order: the screening runs, then runs near the base case with run 1
+    repeated every `every` runs.  Returns physical rows, GC readings and the true activity before each run."""
+    vr_ = VirtualReactor("complex", seed=seed, deactivation=rate / 24.0, deact_order=order)
+    rng_ = np.random.default_rng(seed)
+    Xs = list(scale(screening_runs(base_case(seed))))
+    while len(Xs) < n_runs:
+        Xs.append(Xs[0].copy() if len(Xs) % every == 0 else np.clip(Xs[0] + rng_.normal(0, 0.06, 5), 0.02, 0.98))
+    Xs = np.array(Xs)
+    acts, gcs = [], []
+    for x_ in Xs:
+        acts.append(vr_.activity())
+        gcs.append(vr_.run(x_)["gc"])
+    return physical(Xs, 1.0), np.array(gcs), np.array(acts), vr_.activity()
+
+
+ph, g6, act, a_end = aged_log(3.0, 0.10, 30)
+n_fit = 17                                               # run 1 and its repeats at runs 9, 13 and 17: four points in time
+few = KineticFit(S, seed=0, models=AGEING_MODELS).fit(ph[:10], g6[:10], hours=np.full(10, 24.0))
+check(f"fewer than {MIN_TIMES_FOR_ORDER} visits of one set point: the order is not even tried", KineticFit.most_repeats(ph[:10]) < MIN_TIMES_FOR_ORDER
+      and "decay_n" not in few.scores and "plain_decay_n" not in few.scores, f"{KineticFit.most_repeats(ph[:10])} visits")
+old = KineticFit(S, seed=0).fit(ph[:n_fit], g6[:n_fit], hours=np.full(n_fit, 24.0))
+new = KineticFit(S, seed=0, models=AGEING_MODELS).fit(ph[:n_fit], g6[:n_fit], hours=np.full(n_fit, 24.0))
+t_end = 24.0 * 30
+a_old, a_new = float(old.activity([t_end])[0][0]), float(new.activity([t_end])[0][0])
+dn = new.describe()
+check("a virtual catalyst of order 3, 17 runs with 3 repeats of run 1: the fit takes a model with the order in it",
+      "q" in new.extras() and 1.5 < dn["order"] <= 5.0, f"{new.model}, order {dn.get('order', float('nan')):.1f} ({dn.get('order_lo', 0):.1f}-{dn.get('order_hi', 0):.1f})")
+check("its forecast of the activity 13 runs ahead is within 5 points; the exponential calls the catalyst more than 8 points too worn",
+      abs(a_new - a_end) < 0.05 and a_old < a_end - 0.08,
+      f"true {100 * a_end:.0f} %, with the order {100 * a_new:.0f} %, exponential {100 * a_old:.0f} %")
+ph1, g1, act1, a_end1 = aged_log(1.0, 0.03, 30)
+new1 = KineticFit(S, seed=0, models=AGEING_MODELS).fit(ph1[:n_fit], g1[:n_fit], hours=np.full(n_fit, 24.0))
+a1 = float(new1.activity([t_end])[0][0])
+old1 = KineticFit(S, seed=0).fit(ph1[:n_fit], g1[:n_fit], hours=np.full(n_fit, 24.0))
+a1o = float(old1.activity([t_end])[0][0])
+check("a virtual catalyst that really loses the same share every day: the exponential is within 5 points, the fitted order within 9 "
+      "and on the hopeful side (which is why the page keeps both figures)",
+      abs(a1o - a_end1) < 0.05 and abs(a1 - a_end1) < 0.09 and a1 > a1o,
+      f"true {100 * a_end1:.0f} %, exponential {100 * a1o:.0f} %, with the order {100 * a1:.0f} % ({new1.model})")
+
+P3 = U.Campaign()
+check("page: 'how it ages' of the virtual reactor is a setting and is checked", P3.settings(dict(deact_order=3, deactivation=10.0, version="v5"))["settings"]["deact_order"] == 3.0
+      and refuses(lambda: P3.settings(dict(deact_order=9)), "between 1 and 5"))
+P3.example({})
+rngp = np.random.default_rng(5)
+with P3.lock:
+    x1 = scale(np.array([[P3.runs[0][k] for k in ("P", "VA", "VB", "VI", "T")]]))[0]
+    while len(P3.runs) < 21:
+        P3._virtual_run(x1.copy() if len(P3.runs) % 4 == 0 else np.clip(x1 + rngp.normal(0, 0.06, 5), 0.02, 0.98), 1.0)
+    P3._invalidate()
+outp = P3.analyse({})
+hp, cp = outp["analysis"]["health"], outp["state"]["catalyst"]
+check("page: with four check runs on a catalyst that ages fast at first, the health card reports the order and says the ageing is slowing down",
+      hp["status"] == "ageing" and hp["loss"]["order"] is not None and hp["loss"]["order"] > 1.3 and "more slowly" in hp["text"],
+      f"order {hp['loss'].get('order')}, {hp['headline']}")
+thp = hp["threshold"]
+check("page: the first law's forecast is kept as the other reading (in the numbers, the chart and, when the two differ, the advice)",
+      thp.get("hours_first_law") is not None and "first_law" in hp["curve"] and len(hp["curve"]["first_law"]) == len(hp["curve"]["a"])
+      and (abs(thp["hours_first_law"] - thp["hours"]) <= hp["hours_per_run"] or any("The other reading" in a_ for a_ in hp["advice"])),
+      f"{thp.get('hours_first_law')} h against {thp['hours']} h")
+check("page: its activity estimate is within 8 points of the virtual reactor's real activity",
+      abs(hp["activity"]["now"] - 100 * cp["truth"]["now"]) < 8, f"model {hp['activity']['now']:.0f} %, real {100 * cp['truth']['now']:.0f} %")
+
+P4 = U.Campaign()
+P4.settings(dict(version="v5", deactivation=10.0, deact_order=3, seed=1))
+P4.example({})
+for _ in range(5):
+    P4.check_run({})
+an4 = P4.analyse({})["analysis"]
+check("page: ageing found without product blocking (model 'plain_decay' or 'plain_decay_n'): the chemistry notes say so instead of failing",
+      an4["health"]["status"] == "ageing" and an4["chemistry"]["K_C"] is None
+      and any("rate laws alone" in n_ and "losing activity" not in n_ for n_ in an4["chemistry"]["notes"]), an4["health"]["model"])
 
 print("\nALL PASSED" if not FAILS else f"\n{len(FAILS)} FAILED: " + "; ".join(FAILS))
 raise SystemExit(1 if FAILS else 0)

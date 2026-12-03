@@ -553,7 +553,20 @@ mass action as in the rate laws, so the reactor model run with a large bed stops
 heat the ceiling falls with temperature, for one that takes in heat it rises. For a one-way block
 the heat only enters the adiabatic temperature rise (section 8.3).
 
-**The time-on-stream clock.** The activity term of 8.1 is $a = \exp(-d\,t)$ with $t$ the hours on
+**The order of the ageing.** The activity term of 8.1, $a = \exp(-d\,t)$, is the first-order case
+of $da/dt = -d\,a^{n}$. With $q = n - 1 \ge 0$,
+
+$$a(t) = (1 + q\,d\,t)^{-1/q} \quad (q > 0), \qquad a(t) = e^{-d t} \quad (q = 0),$$
+
+and the activity reaches a level $a_\text{min}$ at $t = (a_\text{min}^{-q} - 1) / (q\,d)$
+(`kinetics.ln_activity`, `time_to_activity`). The model classes `decay_n` and `plain_decay_n` add
+$q$ (prior 1 ± 2, kept in $[0, 4]$) to `decay` and `plain_decay`. They are tried only when one set
+point has been run at four different times or more, and chosen by the same BIC as the rest of the
+ladder. They are not in the default ladder (`DEFAULT_MODELS`): the web page passes
+`models=AGEING_MODELS`, the benchmark campaigns do not, so every earlier result is reproduced.
+The virtual reactor has the matching option `deact_order`.
+
+**The time-on-stream clock.** The activity is a function of $t$, the hours on
 stream of the bed before a run. By default $t_i = \sum_{k<i} h_k$. When a fresh bed of the same
 catalyst is loaded before run $m$, the clock starts again: $t_m = 0$, and so on from there
 (`KineticFit.fit(t_rows=)`, `SmartAdvisor.update(tos=, t_next=)`). The kinetics are fitted to all
@@ -568,9 +581,9 @@ $$\frac{a_j}{a_i} \approx \frac{\ln(1 - X_j)}{\ln(1 - X_i)},$$
 exact for a first-order reaction in plug flow, a fair guide otherwise ($X$ = conversion of A). The
 page shows it next to the fitted value.
 
-**When to change the catalyst.** With the fitted $d$ (and its spread over the plausible
-chemistries), the activity now is $\exp(-d\,t_\text{now})$ and the limit $a_\text{min}$ the operator
-accepts is reached at $t = \ln(1 / a_\text{min}) / d$. If a change costs $C$ and stops production
+**When to change the catalyst.** With the fitted $d$ and $q$ (and their spread over the plausible
+chemistries), the activity now is $a(t_\text{now})$ and the limit $a_\text{min}$ the operator
+accepts is reached at the $t$ given above ($\ln(1 / a_\text{min}) / d$ for $q = 0$). If a change costs $C$ and stops production
 for $h$ hours, the page also gives the cycle length $\tau$ that earns most per hour over the whole
 cycle,
 
@@ -579,11 +592,14 @@ $$\tau^\ast = \arg\max_\tau \; \frac{\int_0^\tau p(t)\,dt - C}{\tau + h},$$
 where $p(t)$ is the profit per hour the model expects at the best settings found so far when the
 bed is $t$ hours old. Changing earlier wastes catalyst, later loses more product than the bed costs.
 
-**What it leaves out.** One loss rate for the whole campaign: the virtual reactor's true loss is
-faster when hotter and with more A, and a real copper catalyst was found to age fast at first and
-then slowly (section 3.18 of the README: the constant-share law called for a change on day 37 where
-the real catalyst got there on day 86). $p(t)$ is taken at fixed settings, although the advisor
-would re-tune them as the bed ages. Both make the rule err on the early side.
+**What it leaves out.** One ageing law for the whole campaign: the virtual reactor's true loss is
+faster when hotter and with more A. Until four points in time are there the same share is taken to
+be lost every day, which for a real copper catalyst called for a change on day 37 where the
+catalyst got there on day 86 (section 3.18 of the README; with the order fitted: day 87). When
+the order is fitted the first law's forecast is kept beside it as the other reading: on virtual
+catalysts each was a few points off when the other was the true law (README 3.16). $p(t)$ is
+taken at fixed settings, although the advisor would re-tune them as the bed ages, which makes the
+money rule err on the early side.
 
 ## 9. Baselines
 

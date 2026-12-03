@@ -6,7 +6,7 @@
 <title>Reactor Advisor</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="app.css?v=10a">
+<link rel="stylesheet" href="app.css?v=11a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c8521f'/%3E%3Cpath d='M10 7h12v4h-2v9a4 4 0 0 1-8 0V11h-2z' fill='white'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -103,8 +103,15 @@
       <div class="grid2">
         <label>Scenario seed<input id="s-seed" type="number" step="1" min="0" max="999"></label>
         <label>Activity lost per day <span class="unit">%</span><input id="s-deact" type="number" step="any" min="0" max="49"></label>
+        <label>How it ages
+          <select id="s-deact-order" aria-label="how the virtual catalyst ages">
+            <option value="1">steadily: the same share every day</option>
+            <option value="2">fast at first, then slower</option>
+            <option value="3">fast at first, then much slower (like a real copper catalyst)</option>
+          </select>
+        </label>
       </div>
-      <p class="hint">A simulated reactor with hidden, imperfect chemistry. Use it to see how the advisor works before using your own log. A non-zero activity loss makes its catalyst age on stream.</p>
+      <p class="hint">A simulated reactor with hidden, imperfect chemistry. Use it to see how the advisor works before using your own log. A non-zero activity loss makes its catalyst age on stream; with 'fast at first' the loss per day is the starting pace.</p>
     </details>
 
     <div class="rail-actions">
@@ -614,6 +621,6 @@
 <div id="tip" class="tip" role="tooltip" hidden></div>
 <div id="overlay" class="overlay" hidden aria-hidden="true"><div class="spinner" aria-hidden="true"></div><p id="overlay-text">Thinking…</p></div>
 
-<script src="app.js?v=10a"></script>
+<script src="app.js?v=11a"></script>
 </body>
 </html>

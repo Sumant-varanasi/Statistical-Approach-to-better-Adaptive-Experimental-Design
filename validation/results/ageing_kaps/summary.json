@@ -6,7 +6,7 @@
   "day_first_below_30pct": 86.83151573,
   "laws": {
    "exponential": {
-    "words": "the twin's law: a constant share lost per day",
+    "words": "the twin's first law: the same share lost every day",
     "params": [
      0.017291997462536284
     ],
@@ -147,14 +147,14 @@
    "second_order": {
     "words": "second order: fast at first, then slower",
     "params": [
-     0.03691160412561299
+     0.03691160412582185
     ],
-    "rmse_all": 0.03668891199994047,
+    "rmse_all": 0.036688911999940475,
     "n_early": 4,
     "params_early": [
-     0.04615726787347601
+     0.046157267875703505
     ],
-    "rmse_forecast": 0.06155011855819009,
+    "rmse_forecast": 0.061550118565287165,
     "day_30pct_forecast": 50.56,
     "curve": {
      "t": [
@@ -284,18 +284,18 @@
     }
    },
    "order_n": {
-    "words": "order n, with n fitted",
+    "words": "the twin's law now: the order of the ageing fitted",
     "params": [
-     0.04872634358944426,
-     2.398754158973191
+     0.04872633825051785,
+     2.398754027838056
     ],
-    "rmse_all": 0.030189209665012116,
+    "rmse_all": 0.03018920966499156,
     "n_early": 4,
     "params_early": [
-     0.08194922043452227,
-     3.5141417224178695
+     0.08194920182565323,
+     3.5141411569792256
     ],
-    "rmse_forecast": 0.0714021276996401,
+    "rmse_forecast": 0.07140210206010088,
     "day_30pct_forecast": 95.3,
     "curve": {
      "t": [
@@ -425,6 +425,39 @@
     }
    }
   },
+  "choice": {
+   "first_30_days": {
+    "n": 4,
+    "picked": "order_n",
+    "order": 3.5141411569792256,
+    "bic": {
+     "exponential": -27.779006906775454,
+     "order_n": -29.72920971227221
+    },
+    "day_30pct": 95.3,
+    "day_30pct_first_law": 36.74,
+    "rmse_forecast": 0.07140210206010088,
+    "params": [
+     0.08194920182565323,
+     3.5141411569792256
+    ]
+   },
+   "every_5_days": {
+    "n": 3,
+    "picked": "exponential",
+    "order": 4.999999999999991,
+    "bic": {
+     "exponential": -19.93664107732599,
+     "order_n": -27.577862912371497
+    },
+    "day_30pct": 36.97,
+    "day_30pct_first_law": 36.97,
+    "rmse_forecast": 0.1874160123229037,
+    "params": [
+     0.03257065202332204
+    ]
+   }
+  },
   "points_t": [
    0.0,
    15.84,
@@ -467,7 +500,7 @@
   "day_first_below_30pct": 86.21527778,
   "laws": {
    "exponential": {
-    "words": "the twin's law: a constant share lost per day",
+    "words": "the twin's first law: the same share lost every day",
     "params": [
      0.014458907399948871
     ],
@@ -608,14 +641,14 @@
    "second_order": {
     "words": "second order: fast at first, then slower",
     "params": [
-     0.030127024092014235
+     0.030127024093575767
     ],
-    "rmse_all": 0.08226217217767816,
+    "rmse_all": 0.08226217217767802,
     "n_early": 15,
     "params_early": [
-     0.04621551237864799
+     0.04621551238184147
     ],
-    "rmse_forecast": 0.13377894455972503,
+    "rmse_forecast": 0.13377894456906528,
     "day_30pct_forecast": 50.49,
     "curve": {
      "t": [
@@ -745,18 +778,18 @@
     }
    },
    "order_n": {
-    "words": "order n, with n fitted",
+    "words": "the twin's law now: the order of the ageing fitted",
     "params": [
-     0.070607621752939,
-     3.357436253114895
+     0.0706076231469769,
+     3.3574362752105533
     ],
-    "rmse_all": 0.0541983739244786,
+    "rmse_all": 0.05419837392447725,
     "n_early": 15,
     "params_early": [
-     0.07249129294084651,
-     3.2601759224753706
+     0.07249129371129975,
+     3.2601759508604045
     ],
-    "rmse_forecast": 0.06710326947078638,
+    "rmse_forecast": 0.06710326913059857,
     "day_30pct_forecast": 86.66,
     "curve": {
      "t": [
@@ -884,6 +917,40 @@
       0.2434
      ]
     }
+   }
+  },
+  "choice": {
+   "first_30_days": {
+    "n": 15,
+    "picked": "order_n",
+    "order": 3.2601759508604045,
+    "bic": {
+     "exponential": -81.82312462825706,
+     "order_n": -110.65508943333907
+    },
+    "day_30pct": 86.66,
+    "day_30pct_first_law": 37.84,
+    "rmse_forecast": 0.06710326913059857,
+    "params": [
+     0.07249129371129975,
+     3.2601759508604045
+    ]
+   },
+   "every_5_days": {
+    "n": 7,
+    "picked": "order_n",
+    "order": 3.3450573375096266,
+    "bic": {
+     "exponential": -36.861449663340835,
+     "order_n": -50.167015788695316
+    },
+    "day_30pct": 93.02,
+    "day_30pct_first_law": 38.39,
+    "rmse_forecast": 0.06557161358588283,
+    "params": [
+     0.07258984244356306,
+     3.3450573375096266
+    ]
    }
   },
   "points_t": [

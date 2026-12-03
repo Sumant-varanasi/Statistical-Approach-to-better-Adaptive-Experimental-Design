@@ -71,7 +71,7 @@ python test_pareto.py                  # 58 checks, ~1 min
 python test_bo.py                      # 29 checks, ~5 min
 python test_mechanisms.py              # 50 checks, ~2 min
 python test_blocks.py                  # 51 checks, ~20 s
-python test_catalyst_heat.py           # 49 checks, ~4 min
+python test_catalyst_heat.py           # 62 checks, ~8 min
 ```
 
 ---
@@ -852,6 +852,14 @@ The card **Catalyst health** now makes it something the operator can act on.
   costs per hour and per year at your best settings, and, when a cost is given, the cycle length
   that earns most per hour over the whole cycle (the profit of the ageing bed, minus the change,
   divided by run time plus down time).
+- **How the ageing slows down.** A catalyst that sinters loses activity fast at first and then ever
+  more slowly. With the first run of the bed run at four different times (the original and three
+  check runs) the model also fits the *order* of the ageing, $da/dt = -d\,a^n$ with $n$ between 1
+  and 5 ($n = 1$ is the same share every day), and keeps it only when the curve fits clearly better
+  (`smart/kinetics.py`: `decay_n`, `plain_decay_n`, `ln_activity`). The card then says so, and the
+  forecast and the when-to-change rule use it. This came out of the check against a real catalyst
+  (3.18), where the first law failed. On the virtual reactor, *How it ages* (under *Virtual
+  reactor*) switches its catalyst from *steadily* to *fast at first, then slower*.
 - **I changed the catalyst.** Marks a fresh bed of the same catalyst: the hours on stream start
   again at zero from the next run (shown as *fresh bed* in the table and kept in the exported
   log as `fresh_bed`), while the chemistry learned so far is kept
@@ -864,11 +872,34 @@ at 3.5 % a day (likely 3.1 to 3.9) and the activity at 61 % of fresh (57 to 65),
 440 h on stream. After *I changed the catalyst* and one run, it put the new bed at 97 %. On a
 virtual catalyst that does not age the check run gave 99.6 % and the model claimed no ageing.
 
-**Limits.** One loss rate per campaign, the same share lost every day. The virtual reactor's real
-loss is faster when hotter, and a real catalyst was found to age fast at first and then slowly
-(3.18): the rule then calls for a change too early rather than too late. The best moment is worked
-out at fixed settings, although the advisor re-tunes them as the bed ages. Without a check run
-nothing is claimed.
+**Is fitting the order worth it?** `python ageing_order_study.py`: virtual catalysts that really age
+in three ways (4 seeds each), 30 runs with run 1 repeated every fourth run; the kinetics are fitted
+to the first 17, 21 and 25 runs and forecast the activity at run 30. Error in points of activity
+(minus = the catalyst called more worn than it is):
+
+| The virtual catalyst really ages | first law only: typical error | worst | order allowed: typical error | worst | order it fits |
+|---|---|---|---|---|---|
+| steadily (order 1) | 2.0 | -4.6 | 3.8 | +8.8 | 2.0 |
+| fast at first, then slower (order 2) | 4.2 | -10.1 | 2.0 | +4.6 | 2.6 |
+| fast at first, then much slower (order 3) | 5.5 | -13.5 | 2.9 | +5.6 | 3.0 |
+
+For a catalyst that ages fast at first the first law calls it far too worn (after 17 runs by
+11 points for order 3, where the fitted order is within 1), which is the failure seen on the real catalyst.
+For one that really ages steadily the fitted order is the more hopeful by about 4 points, probably
+because the virtual catalyst also ages faster in hotter runs, which the fit can take for a
+slowing-down. Neither
+law is right everywhere, so **the card gives both**: the forecast with the fitted order as the main
+figure, and the first law's as *the other reading*, drawn as a dotted line (it reaches a high
+activity limit later than the fitted order and a low one earlier). Taking the middle of the two
+would have been off by 2 to 3 points in all three cases.
+
+**Limits.** One ageing law per campaign. With fewer than three check runs of the same run the model
+takes the same share to be lost every day, and for a catalyst that ages fast at first the forecast
+is then off: too early for a low activity limit, too late for a high one (the card says so). The virtual reactor's
+real loss is faster when hotter, which the model does not know. The best moment is worked out at
+fixed settings, although the advisor re-tunes them as the bed ages. Without a check run nothing is
+claimed. The order of the ageing is only fitted on the page (`models=AGEING_MODELS`); the benchmark
+campaigns of sections 3.5 to 3.8 use the ladder they were run with, so their results are unchanged.
 
 ### 3.17 What the model takes into account (the page)
 
@@ -890,7 +921,11 @@ Until now every result came from the twin's own virtual reactor. `validation/pub
 lists 36 public data sets that could be used to check the twin against real measurements (what
 each holds, how well it fits, where to get it, licence, how far it was verified) and 12 well-known
 sources that are the wrong kind of data. Three of them were used. The data files are not in the
-repository (two may not be redistributed): `python validation/fetch_data.py` downloads them.
+repository (two may not be redistributed): `python validation/fetch_data.py` downloads them, and
+`python validation/make_tested_data_sheet.py` puts exactly the rows that were used into one workbook
+for your own use.
+
+![the three real data sets side by side](figures/validation_three_datasets.png)
 
 To run on another rig's ranges, each script sets the operating box of `smart/systems.py` (1 bar and
 700–900 °C for the first, 20–50 bar and 178–260 °C for the second) before the advisor is imported;
@@ -930,8 +965,8 @@ data the correction neither helps nor hurts. Random choice is not far behind the
 without chemistry: with 15 chosen runs and a furnace that moves one level at a time, a method that
 learns from the yields alone has little to go on (about 11 of the 216 conditions are within 15 %
 of the best, 2 or 3 within 5 %).
-Thirty campaigns on ten similar catalysts of one study, with the v5 advisor only: an encouraging
-first check on real measurements, not a proof. How well do four reactions describe one catalyst?
+Thirty campaigns on ten similar catalysts of one study (here with the v5 advisor; the other
+versions are in check 4): an encouraging first check on real measurements, not a proof. How well do four reactions describe one catalyst?
 Fitted on half of its 216 runs and scored on the other half (C₂ yields run from 0 to about 21 %):
 
 | Catalyst | C₂ yield of unseen runs missed by (points) | R² C₂ | R² CO | R² CO₂ |
@@ -965,6 +1000,22 @@ Only the model told the true heats predicts the hot runs from the cold ones; tol
 wrong direction, or that the reactions run one way, it is worse than guessing the average
 (R² below zero). This is the equilibrium physics of 3.15 doing real work on real measurements.
 
+**The same runs replayed** (`validation/methanol_replay.py`). The 83 runs of the first bed as a table of
+answers, as in check 1: 5 first runs at low pressure (20 to 30 bar, where the methanol yield is
+below 7 %), then 10 chosen; only 3 of the 83 runs are within 10 % of the best yield (28 %).
+10 starting sets:
+
+| Method | after 10 runs | after 15 runs | reached 90 % of the best | found the very best |
+|---|---|---|---|---|
+| the advisor (told the published heats) | 90 % | 97 ± 5 % | 9 of 10 (median at run 9) | 7 of 10 |
+| the advisor, not told the reactions run both ways | 83 % | 89 ± 11 % | 5 of 10 (median at run 12) | 1 of 10 |
+| Bayesian optimisation without chemistry (Gaussian process + EI) | 73 % | 89 ± 12 % | 6 of 10 (median at run 11) | 3 of 10 |
+| random choice | 71 % | 82 ± 13 % | 67 of 200 (median at run 10) | 26 of 200 |
+
+The advisor passed 90 % of the best yield at run 9 on average. Not told that the reactions run both ways
+it does no better than the optimiser without chemistry: on this data the heats of reaction are
+what carries the advice. Ten campaigns on one catalyst.
+
 **3. Does the twin's ageing law describe a real catalyst?** (`validation/ageing_kaps.py`.) Kaps et
 al. (Max Planck Society, Edmond 2026) followed the activity of a commercial methanol catalyst at
 one reference condition for up to 162 days over three charges. Typical miss in points of activity
@@ -973,20 +1024,53 @@ activity reach 30 %?
 
 | Charge | Ageing law | fitted to all points | forecast from the first 30 days | 30 % expected on day | 30 % really reached on day |
 |---|---|---|---|---|---|
-| 5 (15 points, 119 days) | the twin's law: a constant share lost per day | 9.5 | 18.8 | 37 | 87 |
+| 5 (15 points, 119 days) | the twin's first law: the same share lost every day | 9.5 | 18.8 | 37 | 87 |
 | 5 (15 points, 119 days) | second order: fast at first, then slower | 3.7 | 6.2 | 51 | 87 |
-| 5 (15 points, 119 days) | order n, with n fitted | 3.0 | 7.1 | 95 | 87 |
-| 6 (43 points, 162 days) | the twin's law: a constant share lost per day | 13.5 | 25.5 | 38 | 86 |
+| 5 (15 points, 119 days) | the twin's law now: the order of the ageing fitted | 3.0 | 7.1 | 95 | 87 |
+| 6 (43 points, 162 days) | the twin's first law: the same share lost every day | 13.5 | 25.5 | 38 | 86 |
 | 6 (43 points, 162 days) | second order: fast at first, then slower | 8.2 | 13.4 | 50 | 86 |
-| 6 (43 points, 162 days) | order n, with n fitted | 5.4 | 6.7 | 87 | 86 |
+| 6 (43 points, 162 days) | the twin's law now: the order of the ageing fitted | 5.4 | 6.7 | 87 | 86 |
 
 ![a real catalyst's activity and three ageing laws](figures/validation_ageing.png)
 
-**No.** The real catalyst loses activity fast at first and then ever more slowly; the twin's law
-(the same share lost every day) misses by 10 to 14 points and would have called for a change on
-day 37 or 38 where the catalyst really got there on day 86 or 87. A law with a fitted order
-(about 2.4 and 3.4 here) gets the day right for both charges. The *Catalyst health* card says so in
-its notes; fitting the order of the ageing is the next step for it.
+**The first law failed, and was fixed.** The real catalyst loses activity fast at first and then
+ever more slowly; the twin's first law (the same share lost every day) misses by 10 to 14 points
+and would have called for a change on day 37 or 38 where the catalyst really got there on day 86
+or 87. The twin now fits the order of the ageing as well (section 3.16; the function scored here
+is the twin's own, `smart.kinetics.ln_activity`) and takes it only with four points in time or
+more and only when the curve fits clearly better. What that rule does with the first 30 days of
+each charge, given every activity point, and given one every 5 days as check runs would:
+
+| Charge | activity points it is given | law it picks | 30 % expected on day | with the first law alone | really reached on day |
+|---|---|---|---|---|---|
+| 5 | 4 (first 30 days) | order fitted (3.5) | 95 | 37 | 87 |
+| 5 | 3 (every 5 days) | the first law (no curve seen) | 37 | 37 | 87 |
+| 6 | 15 (first 30 days) | order fitted (3.3) | 87 | 38 | 86 |
+| 6 | 7 (every 5 days) | order fitted (3.3) | 93 | 38 | 86 |
+
+With four points or more it picks the fitted order and lands within 1 to 8 days of the real day
+(the first law is 48 days early); with three it has no curve to go on and stays with the first law.
+Two charges of one catalyst, and an activity record rather than GC runs: it tests the law and the
+rule for choosing it, not the whole fit.
+
+**4. Which version of the advisor is steadiest on real data?** The replay of check 1 was first run
+with v5. The same 30 campaigns with every version, score after 20 runs:
+
+| Advisor | best yield found (mean) | spread (sd) | worst campaign | campaigns below 85 % | campaigns at 95 % or more |
+|---|---|---|---|---|---|
+| v5: one Gaussian process corrects the physics | 93.7 % | 7.9 | 66 % | 4 of 30 | 17 of 30 |
+| v6: a committee corrects the physics (trusted by how well each member predicts runs it has not seen) | 94.9 % | 6.5 | 77 % | 3 of 30 | 19 of 30 |
+| **v7's committee** (v6 plus a neural network on its own; the page's default) | 96.0 % | 6.3 | 77 % | 3 of 30 | 22 of 30 |
+| the physics alone, no correction | 93.4 % | 8.3 | 64 % | 2 of 30 | 15 of 30 |
+| for comparison: Bayesian optimisation without chemistry | 88.0 % | 9.0 | 71 % | 13 of 30 | 8 of 30 |
+
+The committee versions are the steadier ones. The campaign in which v5 never improved on its first
+runs (66 %: in its 15 chosen runs it never tried the highest dilution, where the best yields
+are) ends at 97 % with v6 and 100 % with v7. A committee is built to give little say to a
+correction that predicts unseen runs badly. v7's committee is the page's default; the check
+and repair of the reaction network (the other half of v7) was not used here, since it works with
+the twin's own species table. Thirty campaigns; the difference between v6 and v7 is within what
+they would vary by.
 
 ## 4. Using the advisor
 
@@ -1468,8 +1552,8 @@ profit objective and 20 seeds.
 | `make_discovery_example.py`, `examples/discovery/` | v7 | builds the 7 example data files, the 4 candidate networks, `WORKED_EXAMPLE.md` and `finder_results.json` |
 | `make_finder_showcase.py`, `finder_showcase_sheet.py`, `examples/discovery/showcase/` | v7 | the showcase: 8 theoretical cases, what the finder returned (good or bad), the data sheet `finder_showcase.xlsx` |
 | `smart/blocks.py`, `test_blocks.py` | v7+ | the building blocks (section 3.14), 51 checks |
-| `test_catalyst_heat.py`, `heat_study.py` | v7+ | heat of reaction and catalyst health (sections 3.15, 3.16): 49 checks; does telling the advisor the heat help? |
-| `validation/` (`fetch_data.py`, `ocm_replay.py`, `methanol_equilibrium.py`, `ageing_kaps.py`, `make_figures.py`, `make_dataset_sheet.py`, `public_datasets.xlsx`, `README.md`) | v7+ | checks against public real data (section 3.18) and the catalogue of 36 data sets; the data itself is downloaded, not stored |
+| `test_catalyst_heat.py`, `heat_study.py`, `ageing_order_study.py` | v7+ | heat of reaction and catalyst health (sections 3.15, 3.16): 62 checks; does telling the advisor the heat help? is fitting the order of the ageing worth it? |
+| `validation/` (`fetch_data.py`, `ocm_replay.py`, `methanol_equilibrium.py`, `methanol_replay.py`, `ageing_kaps.py`, `make_figures.py`, `make_dataset_sheet.py`, `make_tested_data_sheet.py`, `public_datasets.xlsx`, `README.md`) | v7+ | checks against public real data (section 3.18) and the catalogue of 36 data sets; the data itself is downloaded, not stored |
 | `smart/mechanisms.py`, `smart/pretrain.py`, `make_mechanism_example.py`, `examples/mechanisms/`, `mechanism_nn_study.py`, `test_mechanisms.py` | v7+ | the mechanism builder, network pre-training, example logs and candidates, the network study, 50 checks |
 | `docs/mechanisms-physics-and-neural-networks.md` | docs | the workflow, where the physics is, the mechanisms for this reactor, neural networks for new reactions, small vs big networks, a 10-minute demo |
 | `reactor_ui.py`, `ui/` (`index.html`, `app.css`, `app.js`) | v4, v7 | the web interface (v7: reaction finder, v7 advisor, trade-off panel, mechanism builder) |
@@ -1495,7 +1579,7 @@ profit objective and 20 seeds.
 | `python test_discovery.py` | 81 | ~8 min | reactions as text and plain-word errors; atom balance and the species table; the library (12 balanced reactions, no duplicates); the fast integrator within 2·10⁻³ of LSODA; zero-order rates; the example files re-calculated from their reactions, from rate laws written out by hand, and the hand calculation of `WORKED_EXAMPLE.md`; reading run logs; ranking truth > close > similar > far on the complex files and fitted constants close to the truth; ties reported as undecided; the discriminating run (inside the box, within one step); the misfit check and its one-bad-run test; one-step repair; the automatic search on the mystery file, from each wrong candidate, on the short campaign and on the zero-order file; the time limit; the command line. `--quick` skips the searches; `--thorough` adds one hard search |
 | `python test_pareto.py` | 58 | ~1 min | the non-dominated filter; on a fitted advisor: the curve takes under 10 s and leaves the advisor unchanged, is sorted and non-dominated, stays inside the box with enough flow, has its markers (no balanced point on a straight curve), agrees with the advisor's own plan, and no other setting beats it by more than 5 % of its top profit; safety ranges and fixed knobs; the no-profit and no-trade-off cases; `spec_for_point`; the true curve and the comparison with it; v6 and the simple reactor |
 | `python test_blocks.py` | 51 | ~20 s | names and roles, plain-word errors; mass balance from the blocks, reachability, loose intermediates, Hess's law over two routes; the advisor's reactor model = the mechanism builder on four networks; a hidden intermediate as one overall reaction against the explicit steps, chains and carriers; the built-in networks as blocks = the built-in systems; every suggestion can be added; the page's server calls: check, use, virtual runs, advice on a block-built reaction, the refusals |
-| `python test_catalyst_heat.py` | 49 | ~4 min | heat in words; the equilibrium ceiling obeys the law of mass action and equals the reactor model run to equilibrium; the three heat choices reach the reactor model; the time-on-stream clock restarts at a fresh bed and nothing changes when it does not; on the virtual reactor: check runs, ageing found within 8 points of the real activity, a stable catalyst called stable, the when-to-change rule, a fresh bed, export and import of the mark; plain-word refusals; the 14 entries of what the model takes into account |
+| `python test_catalyst_heat.py` | 62 | ~8 min | heat in words; the equilibrium ceiling obeys the law of mass action and equals the reactor model run to equilibrium; the three heat choices reach the reactor model; the time-on-stream clock restarts at a fresh bed and nothing changes when it does not; on the virtual reactor: check runs, ageing found within 8 points of the real activity, a stable catalyst called stable, the when-to-change rule, a fresh bed, export and import of the mark; plain-word refusals; the 14 entries of what the model takes into account; the order of the ageing: the law and its inverse, the virtual catalyst of order 3, the default ladder unchanged, the order found from three check runs and its forecast within 5 points where the first law is more than 8 off, the cost on a catalyst that ages steadily, both figures on the page |
 | `python test_mechanisms.py` | 50 | ~2 min | reading reactions and plain-word errors, templates round-trip; element balance from formulas, site balance; elements conserved through the bed (gas, surface and redox mechanisms), coverages add to one; limits: weak adsorption LH = power law, elementary steps with fast adsorption = the LH rate law; degree of rate control adds to one and finds the slow step, adsorption quasi-equilibrated; the page's server calls; ranking on the consecutive example (truth first, within the noise, wrong ones rejected, Ea recovered), the next run inside the range of the runs |
 | `python test_bo.py` | 29 | ~5 min | likelihood gradients, match with scikit-learn, ARD, posterior sampling, every v2 strategy runs, GP + EI converges on a toy problem |
 
@@ -1516,8 +1600,8 @@ Where the plan presented at the mid-term (17 October 2026) stands, and what come
 
 1. **Make the numbers real** (open). Public real data has now been used for three checks (section
    3.18: the advisor replayed on a methane-coupling data set, the equilibrium physics on methanol
-   synthesis, the ageing law on a 162-day activity record, the last of which the twin fails), but
-   nothing from our own reactor yet. Collect real kinetics and
+   synthesis, the ageing law on a 162-day activity record, which the twin first failed and now
+   passes with a fitted order of the ageing), but nothing from our own reactor yet. Collect real kinetics and
    prices and a real GC log from the Micromeritics reactor with Prof. Khare (`reactor_ui.py` imports
    a log as is); rerun `khare_demo.py`, the v2 benchmark and the reaction finder on it; measure how
    far the textbook model is from the real reactor and how much the correction must carry. Hardware

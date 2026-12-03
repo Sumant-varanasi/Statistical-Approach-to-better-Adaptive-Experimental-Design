@@ -39,7 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from smart.systems import (SYSTEMS, LOW, HIGH, MAX_STEP, MIN_TOTAL_FLOW, WCAT, A_SPEC, R, T_REF, DIM,
                            unscale, scale, physical, feasible, base_case, screening_runs, theta_to_physical)
 from smart.advisor import SmartAdvisor, VirtualReactor, profit_from_gc, kpis_from_gc, dT_ad_from_gc, step_box
-from smart.kinetics import HOURS_PER_RUN, MIN_RUNS
+from smart.kinetics import HOURS_PER_RUN, MIN_RUNS, AGEING_MODELS, MIN_TIMES_FOR_ORDER, ln_activity, time_to_activity
 from smart import discovery as D
 from smart import mechanisms as M
 from smart import blocks as Bk
@@ -130,6 +130,7 @@ class Campaign:
         self.spec = {}                         # product / safety spec, e.g. {"S_C": 0.9, "dT_ad": 60}
         self.remaining = 10                    # runs the operator can still afford
         self.deactivation = 0.0                # virtual reactor only: activity lost per day, %
+        self.deact_order = 1.0                 # virtual reactor only: order of its ageing (1 = the same share every day)
         self.fresh_next = False                # the catalyst was changed after the last run: the next run starts a fresh bed
         self.change_cost = None                # money for one change of the catalyst (None = not given)
         self.change_hours = 24.0               # hours of production lost while the catalyst is changed
@@ -174,10 +175,10 @@ class Campaign:
 
     def reactor(self, wcat=None):
         wcat = self.wcat if wcat is None else float(wcat)
-        key = (self.chem_key(), wcat, self.a_spec, self.seed, self.deactivation, tuple(sorted(self.prices.items())))
+        key = (self.chem_key(), wcat, self.a_spec, self.seed, self.deactivation, self.deact_order, tuple(sorted(self.prices.items())))
         if self.vr is None or self.vr_key != key:
             self.vr = VirtualReactor(self.S(), seed=self.seed, wcat=wcat, a_spec=self.a_spec,
-                                     deactivation=self.deactivation / 100.0 / 24.0)
+                                     deactivation=self.deactivation / 100.0 / 24.0, deact_order=self.deact_order)
             self.vr_key = key
         return self.vr
 
@@ -221,7 +222,7 @@ class Campaign:
             settings=dict(system=self.system, wcat=self.wcat, a_spec=self.a_spec, max_step=self.max_step,
                           lo=lo_u, hi=hi_u, fixed=fixed_u, prices=self.prices, trial_cost=self.trial_cost,
                           hours=self.hours, seed=self.seed, spec=self.spec, remaining=self.remaining,
-                          deactivation=self.deactivation, version=self.version),
+                          deactivation=self.deactivation, deact_order=self.deact_order, version=self.version),
             meta=dict(knobs=KNOB_KEYS, names=KNOB_NAMES, units=KNOB_UNITS, dec=KNOB_DEC,
                       box_lo=[LOW[0], LOW[1], LOW[2], LOW[3], rnd(C(LOW[4]), 2)], box_hi=[HIGH[0], HIGH[1], HIGH[2], HIGH[3], rnd(C(HIGH[4]), 2)],
                       min_total_flow=MIN_TOTAL_FLOW, species=self.species(), reactions=REACTIONS, cards=self.cards(),
@@ -324,6 +325,10 @@ class Campaign:
                 new["deactivation"] = float(b["deactivation"] or 0.0)
                 if not 0 <= new["deactivation"] < 50:
                     raise ValueError("activity loss per day must be between 0 and 50 %")
+            if "deact_order" in b:
+                new["deact_order"] = float(b["deact_order"] or 1.0)
+                if not 1 <= new["deact_order"] <= 5:
+                    raise ValueError("the order of the ageing must be between 1 and 5")
             for k, v in new.items():
                 setattr(self, k, v)
             self._invalidate()
@@ -491,6 +496,7 @@ class Campaign:
             adv = SmartAdvisor(S, wcat=phys6[-1, 5], a_spec=self.a_spec, seed=self.seed, lo=lo, hi=hi,
                                fixed=fixed, max_step=self.max_step, spec=self.spec, remaining=self.remaining,
                                correction={"v5": "gp", "v6": "committee", "v7": "hybrid"}[self.version],
+                               models=AGEING_MODELS,          # the page also fits the order of the ageing
                                revise=v7, revise_seconds=REVISE_SECONDS if v7 else None)
             self._adv, self._adv_key = adv, key
         adv.remaining = self.remaining
@@ -690,16 +696,20 @@ class Campaign:
         notes.append("Diluting with inert lowers every partial pressure and slows all reactions; it only pays "
                      "when it improves selectivity.")
         d = adv.kin.describe(T=T)
-        if d["model"] == "plain":
+        if "K_C" not in d:                      # 'plain', or ageing without product blocking ('plain_decay', 'plain_decay_n')
             notes.append("Your GC readings are explained by the rate laws alone: no sign yet of the product "
-                         "slowing the reactions or of the catalyst losing activity.")
+                         "slowing the reactions" + ("." if "loss_per_day" in d else " or of the catalyst losing activity."))
         else:
             notes.append(f"Your data show the product slowing the reactions (product inhibition): with "
                          f"{d['K_C']:.3g} /bar of product partial pressure the rates halve at about "
                          f"{1 / max(d['K_C'], 1e-9):.1f} bar of C (likely {d['K_C_lo']:.2g}-{d['K_C_hi']:.2g} /bar). "
                          f"This is why pushing conversion to the limit pays less than the rate laws alone suggest.")
         if "loss_per_day" in d:
-            if d["loss_per_day"] > 0:
+            if d["loss_per_day"] > 0 and d.get("order", 1.0) > 1.15:
+                notes.append(f"The catalyst lost about {100 * d['loss_per_day']:.1f} % of its activity in its first day on stream and has "
+                             f"been ageing more slowly since (order of the ageing about {d['order']:.1f}). The advice already allows "
+                             f"for it; see Catalyst health for when a fresh bed would pay.")
+            elif d["loss_per_day"] > 0:
                 notes.append(f"The catalyst is losing activity: about {100 * d['loss_per_day']:.1f} % per day on stream "
                              f"(likely {100 * d['loss_lo']:.1f}-{100 * d['loss_hi']:.1f} %). The advice already allows for it; "
                              f"plan a regeneration or a fresh bed when the loss becomes too costly.")
@@ -941,7 +951,7 @@ class Campaign:
                     beds=[b + 1 for b in beds], pairs=pairs, n_bed=n_bed, since_check=since,
                     check_due=bool(i is not None and since >= CHECK_EVERY), check_run=target, check_every=CHECK_EVERY,
                     change_cost=self.change_cost, change_hours=self.change_hours, min_activity=self.min_activity,
-                    truth=truth, deactivation=self.deactivation, virtual=bool(n and self.truth_known()))
+                    truth=truth, deactivation=self.deactivation, deact_order=self.deact_order, virtual=bool(n and self.truth_known()))
 
     def catalyst(self, b):
         """A fresh bed was loaded (action 'change', or 'undo'), and the three numbers of the when-to-change rule."""
@@ -1014,12 +1024,16 @@ class Campaign:
                            text=f"The repeated run agrees with the first time within what the GC's error and the rate laws "
                                 f"allow, over {t_now:,.0f} h on stream. The advice treats the catalyst as stable.")
             return out
-        dd = kf.split(kf.samples(400, np.random.default_rng(1)))["d"]          # activity loss rate, per hour
-        d_med, d_lo, d_hi = (float(v) for v in np.percentile(dd, [50, 10, 90]))
+        parts = kf.split(kf.samples(400, np.random.default_rng(1)))
+        dd = parts["d"]                                                        # first loss rate of the activity, per hour
+        qq = parts["q"] if "q" in parts else np.zeros_like(dd)                 # order of the ageing - 1 (0 = the same share every day)
+        d_med, q_med = float(np.median(dd)), float(np.median(qq))
+        order = d.get("order")
         a_now = [float(v[0]) for v in kf.activity([t_now])]
         a_runs = kf.activity(tos)
         out["activity"] = dict(now=rnd(100 * a_now[0], 1), lo=rnd(100 * a_now[1], 1), hi=rnd(100 * a_now[2], 1))
-        out["loss"] = dict(per_day=rnd(100 * d["loss_per_day"], 2), lo=rnd(100 * d["loss_lo"], 2), hi=rnd(100 * d["loss_hi"], 2))
+        out["loss"] = dict(per_day=rnd(100 * d["loss_per_day"], 2), lo=rnd(100 * d["loss_lo"], 2), hi=rnd(100 * d["loss_hi"], 2),
+                           order=rnd(order, 2), order_lo=rnd(d.get("order_lo"), 2), order_hi=rnd(d.get("order_hi"), 2))
         out["runs"] = dict(a=(100 * a_runs[0]).round(2).tolist(), lo=(100 * a_runs[1]).round(2).tolist(),
                            hi=(100 * a_runs[2]).round(2).tolist())
         if d_med <= 0:
@@ -1027,23 +1041,47 @@ class Campaign:
                        text=f"Activity is rising about {-100 * d['loss_per_day']:.1f} % per day on stream. "
                             f"The advice allows for it; nothing to do.")
             return out
+        pace = (f"The catalyst aged fast at first and is ageing more slowly now: it lost about {100 * d['loss_per_day']:.1f} % of its "
+                f"activity in its first day, and the loss has been slowing since (order of the ageing about {order:.1f}, likely "
+                f"{d['order_lo']:.1f} to {d['order_hi']:.1f}; 1 would be the same share every day)." if order is not None and order > 1.15
+                else f"The catalyst is losing about {100 * d['loss_per_day']:.1f} % of its activity per day on stream "
+                     f"(likely {100 * d['loss_lo']:.1f} to {100 * d['loss_hi']:.1f} %).")
         out.update(status="ageing", headline=f"About {100 * a_now[0]:.0f} % of a fresh bed",
-                   text=f"The catalyst is losing about {100 * d['loss_per_day']:.1f} % of its activity per day on stream "
-                        f"(likely {100 * d['loss_lo']:.1f} to {100 * d['loss_hi']:.1f} %). After {t_now:,.0f} h it is at about "
-                        f"{100 * a_now[0]:.0f} % of a fresh bed (likely {100 * a_now[1]:.0f} to {100 * a_now[2]:.0f} %). "
-                        f"Every prediction and the next suggestion already allow for it.")
+                   text=pace + f" After {t_now:,.0f} h it is at about {100 * a_now[0]:.0f} % of a fresh bed (likely "
+                               f"{100 * a_now[1]:.0f} to {100 * a_now[2]:.0f} %). Every prediction and the next suggestion already allow for it.")
         a_min = self.min_activity / 100.0
-        t_thr = float(np.log(1.0 / a_min) / d_med)
+        t_all = time_to_activity(a_min, dd, qq)                                # one per plausible chemistry; inf = never
+        cap = 2000.0 * hrs
+        t_thr = float(min(np.median(t_all), cap))
         horizon = float(min(max(2.0 * t_now, 1.25 * t_thr, 10.0 * hrs), 2000.0 * hrs))
         tg = np.linspace(0.0, horizon, 61)
         am, al, ah = kf.activity(tg)
         out["curve"] = dict(t=tg.round(1).tolist(), a=(100 * am).round(2).tolist(), lo=(100 * al).round(2).tolist(),
                             hi=(100 * ah).round(2).tolist())
         left = t_thr - t_now
-        left_lo, left_hi = np.log(1.0 / a_min) / max(d_hi, 1e-12) - t_now, np.log(1.0 / a_min) / max(d_lo, 1e-12) - t_now
+        left_lo, left_hi = (float(min(v, cap)) - t_now for v in np.percentile(t_all, [10, 90]))
         out["threshold"] = dict(pct=self.min_activity, hours=rnd(t_thr, 0), hours_left=rnd(left, 0),
                                 runs_left=int(max(left, 0.0) // hrs), runs_left_lo=int(max(left_lo, 0.0) // hrs),
                                 runs_left_hi=int(min(max(left_hi, 0.0) // hrs, 9999)), passed=bool(left <= 0))
+        # the other reading: the same data fitted with the same share lost every day (the first law).  It reaches a
+        # high limit later than the fitted order does (which loses fast at first) and a low limit earlier.
+        d_first = None
+        if order is not None:
+            base_model = "decay" if kf.model == "decay_n" else "plain_decay"
+            w = kf._warm.get(base_model)
+            if w is not None:
+                d_first = float(kf.split(np.atleast_2d(w), base_model)["d"][0])
+        first_line = None
+        if d_first is not None and d_first > 0:
+            t_first = float(min(time_to_activity(a_min, d_first, 0.0), cap))
+            out["curve"]["first_law"] = (100 * np.exp(ln_activity(d_first, 0.0, tg))).round(2).tolist()
+            out["threshold"].update(hours_first_law=rnd(t_first, 0), runs_left_first_law=int(max(t_first - t_now, 0.0) // hrs))
+            if abs(t_first - t_thr) > hrs:
+                first_line = (f"The other reading: if it lost the same share every day instead (which fits your check runs less well), it "
+                              f"would reach {self.min_activity:.0f} % after about {t_first:,.0f} h, "
+                              + (f"{int(max(t_first - t_now, 0.0) // hrs)} more run(s) from now" if t_first > t_now else "which has passed")
+                              + ". Expect the truth between the two: on virtual catalysts each reading was a few points off when the "
+                                "other was the true one.")
         q = out["threshold"]
         limit_line = (f"It is already below the {self.min_activity:.0f} % you accept: plan the change of catalyst now." if left <= 0
                       else f"At this pace it reaches the {self.min_activity:.0f} % you accept after about {t_thr:,.0f} h on stream: "
@@ -1051,7 +1089,8 @@ class Campaign:
         cost_line = None
         # what the ageing costs at today's best settings, and the most profitable moment for a fresh bed
         xb = X[ib]
-        t_end = float(min(max(np.log(50.0) / d_med, 2.0 * t_now, 10.0 * hrs), 2000.0 * hrs))     # down to about 2 % activity
+        t_low = float(time_to_activity(0.05, d_med, q_med))                    # down to about 5 % activity, at most 400 runs
+        t_end = float(min(max(min(t_low, 400.0 * hrs), 2.0 * t_now, 10.0 * hrs), cap))
         tg2 = np.linspace(0.0, t_end, 241)
         mu = np.asarray(adv.predict(np.repeat(xb[None], len(tg2), 0), t=tg2)[0], float)
         p_fresh, p_now = float(mu[0]), float(np.interp(t_now, tg2, mu))
@@ -1072,7 +1111,7 @@ class Campaign:
             out["change"] = dict(cost=self.change_cost, hours_down=self.change_hours, best_hours=rnd(tau, 0),
                                  best_runs=int(round(tau / hrs)), hours_left=rnd(tau - t_now, 0),
                                  runs_left=int(max(tau - t_now, 0.0) // hrs), avg=rnd(float(avg[k]), 2),
-                                 activity_then=rnd(100 * float(np.exp(-d_med * tau)), 0), now=bool(tau <= t_now), never=bool(never),
+                                 activity_then=rnd(100 * float(np.exp(ln_activity(d_med, q_med, tau))), 0), now=bool(tau <= t_now), never=bool(never),
                                  t=tg2[1:].round(1).tolist()[::4], avg_curve=np.round(avg, 3).tolist()[::4])
             lead = (f"With a change costing {self.change_cost:,.0f} and {self.change_hours:g} h of lost production, ")
             if never:
@@ -1089,12 +1128,22 @@ class Campaign:
                 out["advice"].append((f"Your own limit of {self.min_activity:.0f} % has been passed already. By the money alone it still "
                                       f"pays to run on; change now only if the limit is there for another reason."
                                       if left <= 0 else limit_line))
+        if first_line:
+            out["advice"].append(first_line)
         if cost_line:
             out["advice"].append(cost_line)
-        out["advice"].append("This assumes the catalyst goes on losing the same share of its activity every day. Many real "
-                             "catalysts age fast at first and then more slowly (a public 162-day record shows it: see "
-                             "validation/), and the estimate then calls for a change too early rather than too late. Hotter "
-                             "runs and more A in the feed age a catalyst faster. Keep doing check runs.")
+        if order is not None:
+            out["advice"].append("How the ageing slows down is fitted from your check runs, so the forecast allows for it. Hotter "
+                                 "runs and more A in the feed age a catalyst faster than the model knows: keep doing check runs.")
+        else:
+            n_rep = kf.most_repeats(physical(adv.X, adv.W))
+            out["advice"].append("For now the model takes the same share of activity to be lost every day. Many real catalysts age "
+                                 "fast at first and then more slowly (a public 162-day record shows it: see validation/); the "
+                                 "forecast is then off, too early for a low activity limit and too late for a high one. "
+                                 + (f"With {MIN_TIMES_FOR_ORDER - 1} check runs of the same run ({max(n_rep - 1, 0)} so far) the model "
+                                    f"also fits how the ageing slows down. " if n_rep < MIN_TIMES_FOR_ORDER else
+                                    "Your check runs do not show the ageing slowing down so far. ")
+                                 + "Keep doing check runs.")
         return out
 
     # ------------------------------------------------------------------ heat of reaction, for the page
@@ -1170,11 +1219,15 @@ class Campaign:
                 "Not seen in your runs so far." if ch else "Looked for once there are 4 runs.", "#learned",
                 "The model tests whether the product slows the reactions by sitting on the catalyst sites, and how that changes with temperature.")
         he = an["health"] if an else None
-        how_age = ("A repeated run shows whether the catalyst has lost activity. The model then fits the loss per day, allows "
-                   "for it in every prediction and says when a fresh bed would pay.")
+        how_age = ("A repeated run shows whether the catalyst has lost activity. The model then fits the loss per day and, with "
+                   "three check runs or more, how the ageing slows down; it allows for it in every prediction and says when a "
+                   "fresh bed would pay.")
         if he and he["status"] == "ageing":
-            add("ageing", "Catalyst ageing", "on", f"Losing about {he['loss']['per_day']:.1f} % a day: now at about "
-                f"{he['activity']['now']:.0f} % of a fresh bed.", "#health", how_age)
+            slowing = he["loss"].get("order") is not None and he["loss"]["order"] > 1.15
+            add("ageing", "Catalyst ageing", "on",
+                (f"Aged fast at first and is slowing down (order {he['loss']['order']:.1f}): " if slowing
+                 else f"Losing about {he['loss']['per_day']:.1f} % a day: ") + f"now at about {he['activity']['now']:.0f} % of a fresh bed.",
+                "#health", how_age)
         elif he and he["status"] in ("steady", "breaking_in"):
             add("ageing", "Catalyst ageing", "on", he["headline"] + f" over {he['t_now']:,.0f} h on stream.", "#health", how_age)
         else:

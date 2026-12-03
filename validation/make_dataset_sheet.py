@@ -273,7 +273,7 @@ def results_rows():
         g = lambda k: m.get(k)
         txt = [f"{len(o['catalysts'])} catalysts x {o['seeds']} starting points, {o['budget']} runs each out of 216 measured conditions. "
                f"Best C2 yield found, as a share of the best there is:"]
-        for k in ("advisor", "advisor_v6", "physics_only", "gp_ei", "ofat", "random"):
+        for k in ("advisor", "advisor_v6", "advisor_v7", "physics_only", "gp_ei", "ofat", "random"):
             if g(k):
                 txt.append(f"- {g(k)['words']}: {g(k)['at10']:.0f} % after 10 runs, {g(k)['at_end']:.0f} % after {o['budget']}; "
                            f"reached 95 % of the best in {g(k)['reached95']} of {g(k)['campaigns']} campaigns.")
@@ -294,6 +294,15 @@ def results_rows():
         out.append(("Do four simple reactions describe a real catalyst's 216 runs?", "Methane coupling grid (Nguyen et al. 2020)",
                     "Fitted on half of the runs, scored on the other half (C2 yields run from 0 to about 21 %):\n" + "\n".join(t),
                     "Fair: the trends are right; between a fifth and more than half of the scatter in the C2 yield is left unexplained"))
+    mr = read_json("methanol_replay", "summary.json")
+    if mr:
+        q_ = mr["methods"]
+        t = [f"{mr['seeds']} starting sets of 5 low-pressure runs, {mr['budget']} runs each out of {mr['pool']} measured runs. Best methanol yield found, as a share of the best there is:"]
+        for k in ("advisor", "advisor_no_heat", "gp_ei", "random"):
+            t.append(f"- {q_[k]['words']}: {q_[k]['at10']:.0f} % after 10 runs, {q_[k]['at_end']:.0f} % after {mr['budget']}; reached 90 % of the best in "
+                     f"{q_[k]['reached90']} of {q_[k]['campaigns']} campaigns.")
+        out.append(("Would the advisor have found the best conditions of a second real reactor sooner?", "Methanol synthesis kinetics (Slotboom et al. 2020)", "\n".join(t),
+                    "Good: ahead of Bayesian optimisation without chemistry and of random choice; the heats of reaction are what carries it"))
     m = read_json("methanol_equilibrium", "summary.json")
     if m:
         v = m["variants"]
@@ -312,8 +321,13 @@ def results_rows():
             for law, d in row["laws"].items():
                 t.append(f"- charge {charge}, {d['words']}: {100 * d['rmse_all']:.1f} points; 30 % expected on day "
                          f"{'never' if d['day_30pct_forecast'] is None else format(d['day_30pct_forecast'], '.0f')} (really day {row['day_first_below_30pct']:.0f}).")
-        out.append(("Does the twin's ageing law describe a real catalyst?", "Methanol catalyst activity over 162 days (Kaps et al. 2026)", "\n".join(t),
-                    "Not good: the real catalyst ages fast at first and then slowly; the twin's constant-share law calls for a change far too early. A law with a fitted order gets the day right."))
+        ch = [f"- charge {c}, the twin's own rule given {v['n']} points ({k.replace('_', ' ')}): picks "
+              + ("the fitted order" if v["picked"] == "order_n" else "the first law (no curve seen)")
+              + f", expects 30 % on day {'never' if v['day_30pct'] is None else format(v['day_30pct'], '.0f')}."
+              for c, row in k.items() for k, v in row.get("choice", {}).items()]
+        out.append(("Does the twin's ageing law describe a real catalyst?", "Methanol catalyst activity over 162 days (Kaps et al. 2026)", "\n".join(t + ch),
+                    "Failed at first, fixed: the real catalyst ages fast at first and then slowly, and the twin's first law (the same share every day) "
+                    "called for a change far too early. The twin now fits the order of the ageing from four points in time or more and then gets the day right."))
     else:
         out.append(("Does the twin's ageing law describe a real catalyst?", "Methanol catalyst activity over 162 days (Kaps et al. 2026)", "Not run yet: python validation/ageing_kaps.py", "-"))
     return out

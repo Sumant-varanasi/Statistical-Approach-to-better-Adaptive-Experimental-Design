@@ -80,15 +80,18 @@ class VirtualReactor:
 
     deactivation: base rate of activity loss per hour on stream (0 = a stable catalyst).  The
     true loss is severity-weighted (faster when hotter and with more A in the feed, as coking
-    is), a form the advisor's model does not know: it assumes a constant rate."""
+    is), a form the advisor's model does not know: it assumes a constant rate.
+    deact_order: order n of the true ageing, da/dt = -rate a^n.  1 (default) = the same share
+    lost per hour; 2 to 4 = fast at first and then ever more slowly, as a sintering catalyst."""
 
     def __init__(self, system, seed=0, wcat=WCAT, a_spec=A_SPEC, gc_rel=GC_NOISE_REL, gc_abs=GC_NOISE_ABS,
-                 deactivation=0.0, hours_per_run=HOURS_PER_RUN):
+                 deactivation=0.0, hours_per_run=HOURS_PER_RUN, deact_order=1.0):
         self.S = SYSTEMS[system] if isinstance(system, str) else system
         self.rng = np.random.default_rng(50_000 + seed)
         self.wcat, self.a_spec = float(wcat), float(a_spec)
         self.gc_rel, self.gc_abs = gc_rel, gc_abs
         self.deactivation, self.hours_per_run = float(deactivation), float(hours_per_run)
+        self.deact_order = float(deact_order)
         self.ln_activity, self.t_on_stream, self.n_runs = 0.0, 0.0, 0
 
     def activity(self):
@@ -126,7 +129,11 @@ class VirtualReactor:
                    profit_true=float(self.S.profit(F, F0, [P], [self.wcat])[0]),
                    X_A=float(XA[0]), S_C=float(SC[0]), hours=hours, activity=self.activity(),
                    dT_ad=float(self.S.dT_ad(F, F0)[0]))
-        self.ln_activity -= self.loss_rate(x) * hours     # the catalyst ages during the run
+        q = self.deact_order - 1.0                        # the catalyst ages during the run: da/dt = -rate a^(1 + q)
+        if q < 1e-6:
+            self.ln_activity -= self.loss_rate(x) * hours
+        else:
+            self.ln_activity = -np.log(np.exp(-q * self.ln_activity) + q * self.loss_rate(x) * hours) / q
         self.t_on_stream += hours
         self.n_runs += 1
         return out

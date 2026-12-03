@@ -60,6 +60,7 @@ function renderSetup() {
   $("s-cost").value = st.trial_cost ?? ""; $("s-hours").value = st.hours; $("s-seed").value = st.seed;
   $("s-spec-SC").value = st.spec.S_C ?? ""; $("s-spec-dT").value = st.spec.dT_ad ?? ""; $("s-remaining").value = st.remaining;
   $("s-deact").value = st.deactivation ?? 0;
+  $("s-deact-order").value = String(Math.round(st.deact_order ?? 1));
   $("s-version").value = st.version || "v7";
 
   const L = $("limits");
@@ -87,7 +88,7 @@ async function applySettings() {
     lo: [0, 1, 2, 3, 4].map((i) => +$("s-lo-" + i).value), hi: [0, 1, 2, 3, 4].map((i) => +$("s-hi-" + i).value),
     fixed: {}, prices: {}, trial_cost: $("s-cost").value === "" ? null : +$("s-cost").value, hours: +$("s-hours").value, seed: +$("s-seed").value,
     spec: { S_C: $("s-spec-SC").value === "" ? null : +$("s-spec-SC").value, dT_ad: $("s-spec-dT").value === "" ? null : +$("s-spec-dT").value },
-    remaining: +$("s-remaining").value, deactivation: +($("s-deact").value || 0), version: $("s-version").value,
+    remaining: +$("s-remaining").value, deactivation: +($("s-deact").value || 0), deact_order: +($("s-deact-order").value || 1), version: $("s-version").value,
   };
   for (let i = 0; i < 5; i++) if ($("s-fx-" + i).checked) {
     if ($("s-fxv-" + i).value === "") { setMsg("setup-msg", `give a value for the fixed ${knobLabel(i).toLowerCase()}`, "err"); return false; }
@@ -828,6 +829,7 @@ function drawHealth() {
     s += `<path d="${path(pts.slice(0, Math.max(cut, 1)))}" fill="none" style="stroke:var(--c1)" stroke-width="2"/>`;
     s += `<path d="${path(pts.slice(Math.max(cut - 1, 0)))}" fill="none" style="stroke:var(--c1)" stroke-width="2" stroke-dasharray="6 4"/>`;
   }
+  if (curve && curve.first_law) s += `<path d="${path(curve.t.map((t, i) => [f.X(t), f.Y(curve.first_law[i])]))}" fill="none" style="stroke:var(--c4)" stroke-width="1.5" stroke-dasharray="2 4"/>`;
   if (truth.length > 1) s += `<path d="${path(truth.map((p) => [f.X(p.t), f.Y(p.a)]))}" fill="none" style="stroke:var(--c3)" stroke-width="2"/>`;
   s += `<line x1="${f.X(c.t_now)}" x2="${f.X(c.t_now)}" y1="${m.t}" y2="${H - m.b}" style="stroke:var(--ink-3)" stroke-width="1"/><text class="halo" x="${f.X(c.t_now) + 4}" y="${m.t + 10}" style="fill:var(--ink-2)">now</text>`;
   if (h && h.change && !h.change.never) {
@@ -837,6 +839,7 @@ function drawHealth() {
   checks.forEach((p) => { s += `<circle cx="${f.X(p.t)}" cy="${f.Y(p.a)}" r="5" style="fill:var(--c2);stroke:var(--surface)" stroke-width="2"/>`; });
   const lg = [];
   if (curve) lg.push(`<span style="--lc:var(--c1)">the model's estimate (band = likely range)</span><span class="dash" style="--lc:var(--c1)">where it is heading</span>`);
+  if (curve && curve.first_law) lg.push(`<span class="dash" style="--lc:var(--c4)">if it lost the same share every day (the other reading)</span>`);
   if (checks.length) lg.push(`<span class="dot" style="--lc:var(--c2)">a check run by itself</span>`);
   if (truth.length > 1) lg.push(`<span style="--lc:var(--c3)">the virtual reactor's real activity</span>`);
   const box = $("chart-health");
@@ -846,6 +849,7 @@ function drawHealth() {
   hoverLayer(box, xs.map((t) => f.X(t)), (i) => {
     const t = xs[i]; let out = `${fmt(t, 0)} h on stream`;
     if (curve) out += `<br>model ${fmt(curve.a[i], 0)} % (${fmt(curve.lo[i], 0)}–${fmt(curve.hi[i], 0)})` + (t > c.t_now ? " · projected" : "");
+    if (curve && curve.first_law) out += `<br>same share every day ${fmt(curve.first_law[i], 0)} %`;
     const tr = truth.length ? near(truth, t) : null;
     if (tr && Math.abs(tr.t - t) <= (xs[1] - xs[0] || 24)) out += `<br>real ${fmt(tr.a, 0)} %`;
     const ck = checks.length ? near(checks, t) : null;
