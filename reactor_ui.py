@@ -1091,8 +1091,10 @@ class Campaign:
                                       if left <= 0 else limit_line))
         if cost_line:
             out["advice"].append(cost_line)
-        out["advice"].append("This assumes the catalyst goes on ageing at the pace seen so far. Hotter runs and more A in the "
-                             "feed usually age a catalyst faster, so keep doing check runs.")
+        out["advice"].append("This assumes the catalyst goes on losing the same share of its activity every day. Many real "
+                             "catalysts age fast at first and then more slowly (a public 162-day record shows it: see "
+                             "validation/), and the estimate then calls for a change too early rather than too late. Hotter "
+                             "runs and more A in the feed age a catalyst faster. Keep doing check runs.")
         return out
 
     # ------------------------------------------------------------------ heat of reaction, for the page

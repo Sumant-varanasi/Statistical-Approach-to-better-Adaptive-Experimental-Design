@@ -1,0 +1,52 @@
+# Checks against real data
+
+Everything else in this repository is tested on the twin's own virtual reactor. This folder holds
+the checks against measurements other people published. What came out is written up in section
+3.18 of the main [README](../README.md); this page says what is here and how to run it.
+
+## The catalogue
+
+`public_datasets.xlsx` lists 36 public data sets (fixed-bed catalysis, kinetics and ageing,
+reaction optimisation in flow and batch chemistry): the reaction, what the table holds, how well it
+fits the twin, where to get it, its licence, how to cite it, and how far the entry was verified.
+A second sheet gives the results so far, a third the well-known sources that turned out to be the
+wrong kind of data. Rebuild it with `python validation/make_dataset_sheet.py`.
+
+## The data is not stored here
+
+```bash
+python validation/fetch_data.py        # four small downloads into validation/data/ (git-ignored)
+```
+
+| File | From | Terms | Cite |
+|---|---|---|---|
+| `ocm_nguyen/ocm_hte.csv` | CADS, Hokkaido University | free; not for redistribution | Nguyen et al., ACS Catal. 2020, 10, 921–932 |
+| `ocm_ohyama/ocm_namnw.csv` | CADS, Hokkaido University | free; not for redistribution | Ohyama, Nishimura, Takahashi, ChemCatChem 2019, 11, 4307–4313 |
+| `methanol_slotboom/Data_Methanol_Kinetics.csv` | Mendeley Data | CC BY 4.0 | Slotboom et al., Chem. Eng. J. 389 (2020) 124181 |
+| `methanol_kaps/DataInfo.csv` | Edmond, Max Planck Society | CC BY 4.0 | Kaps, Kortuz, Stefanova Wolff, Seidel-Morgenstern, doi 10.17617/3.ANXNFF |
+
+## The checks
+
+| Script | Question | Time |
+|---|---|---|
+| `ocm_replay.py --fit` | Do four simple reactions describe a real catalyst's 216 runs? | 1 min |
+| `ocm_replay.py` | Would the advisor have found the best conditions of a real reactor sooner than plain Bayesian optimisation, the one-factor-at-a-time routine or random choice? | about 30 min on 12 cores |
+| `methanol_equilibrium.py` | Does knowing the heat of reaction help on a real reactor? | 3 min |
+| `ageing_kaps.py` | Does the twin's ageing law describe a real catalyst? | seconds |
+| `make_figures.py` | Draws `figures/validation_*.png` from the results | seconds |
+
+Each script writes `validation/results/<name>/summary.md` and `summary.json`. Each one sets the
+operating box of `smart/systems.py` (pressure, flows, temperature range, reference temperature) to
+the rig of its data set before the advisor is imported; nothing in `smart/` is changed.
+
+## What to keep in mind
+
+- **The replay is a lookup, not a reactor.** A method can only be given conditions that were
+  really measured; its proposal is moved to the nearest one not used yet. All methods are treated
+  the same way and obey the same rule (the furnace moves one temperature level per run).
+- **Oxygen was not measured** in the methane-coupling data. It is worked out from the products with
+  the stoichiometry of the model, so the model is never contradicted on oxygen.
+- **Thirty campaigns on ten similar catalysts of one study** is a first check, not a benchmark.
+- **The ageing check fails**, and is reported as such: the real catalyst ages fast at first and
+  then slowly, which the twin's law cannot follow.
+- Ideal-gas partial pressures are used at 20–50 bar in the methanol check, as everywhere in the twin.

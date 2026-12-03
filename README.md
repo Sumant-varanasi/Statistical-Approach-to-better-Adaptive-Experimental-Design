@@ -64,13 +64,14 @@ To check the installation:
 
 ```bash
 python test_reactor_twin.py            # 11 checks, 1 s
-python test_reactor_ui.py              # 56 checks, ~5 min
+python test_reactor_ui.py              # 59 checks, ~5 min
 python test_smart.py                   # 132 checks, ~8 min
 python test_discovery.py               # 81 checks, ~8 min
 python test_pareto.py                  # 58 checks, ~1 min
 python test_bo.py                      # 29 checks, ~5 min
 python test_mechanisms.py              # 50 checks, ~2 min
-python test_blocks.py                  # 46 checks, ~20 s
+python test_blocks.py                  # 51 checks, ~20 s
+python test_catalyst_heat.py           # 49 checks, ~4 min
 ```
 
 ---
@@ -769,7 +770,7 @@ reactor's hidden truth, with the same mild site blocking the model does not have
 systems. A network that is exactly one of the two built-in ones uses the built-in system, with its
 v7 network repair.
 
-**Checked** (`python test_blocks.py`, 46 checks, about 20 s):
+**Checked** (`python test_blocks.py`, 51 checks, about 20 s):
 
 - the advisor's reactor model and the mechanism builder give the same outlet for a block network
   (four networks, three set points: largest difference below 10⁻⁶ mol-%);
@@ -794,6 +795,199 @@ see it. Two feeds, fixed names, placeholder thermodynamics and kinetics. The rea
 (section 3.9) still knows only the species A to E; for other species the mechanism builder reads the
 runs.
 
+### 3.15 Heat of reaction (`smart/blocks.py`, the page)
+
+Every reaction gives off heat (exothermic) or takes it in (endothermic). The twin already used
+this in three places; it is now something the user sets and sees.
+
+- **Setting it.** The block composer asks, in step 4, whether the block *gives off heat*, *takes in
+  heat* or *hardly any*, and optionally how much (kJ/mol); *not sure* uses a typical value. Every
+  block in the list carries the answer (*gives off heat · −120 kJ/mol*), and the number can be
+  changed under *Numbers and rate law*.
+- **Equilibrium.** A block that runs both ways has $K(T) = \exp(-\Delta H / RT + \Delta S / R)$,
+  so the heat decides which way temperature pushes it. The card *Heat of reaction and equilibrium*
+  draws, for every two-way block, the most of its reactants that can react against temperature
+  (its equilibrium ceiling; `blocks.equilibrium_ceiling`, the law of mass action solved by
+  bisection). For the complex network: over 99 % at 177 °C, 10 % at 577 °C, and 90 % only below
+  351 °C at 10 bar. The advisor's reactor model run to equilibrium stops at exactly this ceiling
+  (checked at three temperatures to 2·10⁻³).
+- **Temperature rise.** For every block the card says how much the gas would warm or cool if no
+  heat were removed; the *ΔT ad* column of the runs and the *Max temperature rise* limit use it.
+- **Consistency.** Two routes to one species cannot disagree about the heat (Hess's law, 3.14).
+
+**Does it help the advisor to be told?** `python heat_study.py`: the complex network, the same
+reactions given to the v5 advisor four times, differing only in what it is told about the heat of
+A + B ⇌ C (true value −120 kJ/mol). 5 seeds, 25 runs each; best profit there is
+18.45 per hour.
+
+| What the advisor is told | true profit of its final recommendation | share of the best | against the true heat | profit earned over the 20 advised runs |
+|---|---|---|---|---|
+| told the true heat (gives off heat, -120 kJ/mol) | 18.44 ± 0.01 | 99.9 % | – | 325 |
+| told 'hardly any heat' (0 kJ/mol) | 18.26 ± 0.22 | 98.9 % | -0.18 (worse in 3 of 5, better in 0) | 310 |
+| told the wrong direction (takes in heat, +120 kJ/mol) | 18.08 ± 0.26 | 98.0 % | -0.36 (worse in 4 of 5, better in 0) | 314 |
+| not told that the reaction runs both ways | 18.07 ± 0.31 | 97.9 % | -0.38 (worse in 5 of 5, better in 0) | 305 |
+
+On the twin the effect is small but one-sided: told the true heat the advisor ends within
+0.1 % of the best in every campaign; every other version ends level or worse, never
+better, and earns less along the way. It is small because the correction (3.3) learns what the
+wrong heat gets wrong inside the region the campaign visits. On real data, where the model must
+also predict outside what it has seen, the effect is large (3.18).
+
+### 3.16 Catalyst health (`reactor_ui.py`, `smart/kinetics.py`)
+
+The advisor has fitted catalyst ageing since v5 (3.6), but on the page it showed as one sentence.
+The card **Catalyst health** now makes it something the operator can act on.
+
+- **Check runs.** Ageing can only be told apart from the chemistry by repeating a run: same
+  settings, later in time, less conversion. *Do a check run* repeats the first run of the bed (on
+  the virtual reactor it is run at once; for your own reactor the run form is filled in with the
+  settings to repeat). One is suggested every 5 runs. Each check run shows, without any model,
+  the activity it implies: ln(1 − X now) / ln(1 − X then).
+- **Activity now.** With 8 runs or more and a repeat, the kinetic fit may choose a model with
+  ageing (3.6); the card then shows the activity as a share of a fresh bed with its likely range,
+  a meter with your limit, and a chart of activity against hours on stream with where it is
+  heading. On the virtual reactor the real activity is drawn next to it.
+- **When to change.** Three numbers can be set: what a change costs, the production lost for it,
+  and the lowest activity you accept. The card says when the bed reaches that limit, what ageing
+  costs per hour and per year at your best settings, and, when a cost is given, the cycle length
+  that earns most per hour over the whole cycle (the profit of the ageing bed, minus the change,
+  divided by run time plus down time).
+- **I changed the catalyst.** Marks a fresh bed of the same catalyst: the hours on stream start
+  again at zero from the next run (shown as *fresh bed* in the table and kept in the exported
+  log as `fresh_bed`), while the chemistry learned so far is kept
+  (`KineticFit.fit(t_rows=)`, `SmartAdvisor.update(tos=, t_next=)`).
+
+One trial (seed 1, virtual reactor set to lose 3 % a day at the base case, v5 advisor, 14 runs of
+which two check runs): the two check runs alone gave 88 % and 76 % of run 1; the model put the loss
+at 3.5 % a day (likely 3.1 to 3.9) and the activity at 61 % of fresh (57 to 65), against a real
+63 %. With a change costing 500 and a day of lost production it placed the best moment at about
+440 h on stream. After *I changed the catalyst* and one run, it put the new bed at 97 %. On a
+virtual catalyst that does not age the check run gave 99.6 % and the model claimed no ageing.
+
+**Limits.** One loss rate per campaign, the same share lost every day. The virtual reactor's real
+loss is faster when hotter, and a real catalyst was found to age fast at first and then slowly
+(3.18): the rule then calls for a change too early rather than too late. The best moment is worked
+out at fixed settings, although the advisor re-tunes them as the bed ages. Without a check run
+nothing is claimed.
+
+### 3.17 What the model takes into account (the page)
+
+A card with 14 entries, each with a state (*in use*, *waiting* for data or a setting, *not used
+here*), what it is doing in this campaign in one sentence, and a link to where it shows:
+
+mass balance · rate laws and temperature · heat of reaction and equilibrium · temperature rise in
+the bed · product blocking the catalyst · catalyst ageing · learning what the physics misses (the
+correction and, for v6 and v7, the say of each committee member) · checking the reactions
+themselves (v7) · intermediates the GC cannot see · how a real reactor is run (fixed catalyst, step
+limits, minimum flow, inert as a knob) · profit, not just yield · product and safety limits ·
+planning several runs ahead · honest error bars.
+
+The entries in use are also listed under every piece of advice (*Took into account: …*).
+
+### 3.18 Checks against real data (`validation/`)
+
+Until now every result came from the twin's own virtual reactor. `validation/public_datasets.xlsx`
+lists 36 public data sets that could be used to check the twin against real measurements (what
+each holds, how well it fits, where to get it, licence, how far it was verified) and 12 well-known
+sources that are the wrong kind of data. Three of them were used. The data files are not in the
+repository (two may not be redistributed): `python validation/fetch_data.py` downloads them.
+
+To run on another rig's ranges, each script sets the operating box of `smart/systems.py` (1 bar and
+700–900 °C for the first, 20–50 bar and 178–260 °C for the second) before the advisor is imported;
+nothing in `smart/` is changed, and the kinetics, the planner and the correction are the ones the
+web page uses.
+
+**1. Would the advisor have found a real reactor's best conditions sooner?**
+(`validation/ocm_replay.py`.) Oxidative coupling of methane, Nguyen et al., ACS Catal. 2020:
+59 catalysts, each measured at the same 216 conditions in a fixed bed (6 temperatures × 3 flows ×
+4 CH₄/O₂ ratios × 3 argon dilutions), with the yields of C₂H₆, C₂H₄, CO and CO₂: the advisor's own
+four knobs. A campaign is replayed on that table: 5 first runs, then 15 chosen by a method; the
+method proposes settings, the nearest measured condition not yet used is looked up and its
+measured result handed back; the furnace may move one temperature level per run. The advisor is
+given four global reactions (coupling, methane to CO, C₂ to CO, CO to CO₂) written down before any
+fit, and learns their 8 kinetic numbers from the runs of the campaign.
+10 catalysts (the ten with the highest best yield) × 3 starting points, score = best C₂
+yield found as a share of the best of the 216:
+
+| Method | after 10 runs | after 15 runs | after 20 runs | reached 95 % of the best | found the very best |
+|---|---|---|---|---|---|
+| **the advisor** (physics + Gaussian-process correction, v5) | 83.0 % | 90.7 % | 93.7 ± 7.9 % | 17 of 30 (57 %) | 10 of 30 |
+| the physics model alone (no correction) | 84.4 % | 89.7 % | 93.4 ± 8.3 % | 15 of 30 (50 %) | 9 of 30 |
+| Bayesian optimisation without chemistry (Gaussian process + EI) | 78.1 % | 83.4 % | 88.0 ± 9.0 % | 8 of 30 (27 %) | 5 of 30 |
+| one factor at a time (the classical lab routine) | 81.6 % | 84.8 % | 87.6 ± 4.9 % | 2 of 30 (7 %) | 0 of 30 |
+| random choice (10 repeats per start) | 77.6 % | 84.1 % | 86.5 ± 8.5 % | 51 of 300 (17 %) | 16 of 300 |
+
+![best C2 yield found against the number of runs](figures/validation_ocm_replay.png)
+
+After 20 of 216 conditions the advisor had found 94 % of the best yield there is, against
+88 % for Bayesian optimisation without chemistry, 88 % for one factor at a time and 87 % for
+random choice. Campaign by campaign it ended 5.7 points above Bayesian optimisation without
+chemistry (better in 18 of 30, equal in 3, worse in 9; Wilcoxon p = 0.025) and
+6.2 points above one factor at a time (better in 23, worse in 5; p = 0.003).
+What carries it is the chemistry: the physics model alone, without the correction, does as well
+(93 %; the advisor better in 7, equal in 14, worse in 9), so on this
+data the correction neither helps nor hurts. Random choice is not far behind the two methods
+without chemistry: with 15 chosen runs and a furnace that moves one level at a time, a method that
+learns from the yields alone has little to go on (about 11 of the 216 conditions are within 15 %
+of the best, 2 or 3 within 5 %).
+Thirty campaigns on ten similar catalysts of one study, with the v5 advisor only: an encouraging
+first check on real measurements, not a proof. How well do four reactions describe one catalyst?
+Fitted on half of its 216 runs and scored on the other half (C₂ yields run from 0 to about 21 %):
+
+| Catalyst | C₂ yield of unseen runs missed by (points) | R² C₂ | R² CO | R² CO₂ |
+|---|---|---|---|---|
+| Mn-Na2WO4/SiO2 | 2.6 | 0.66 | 0.85 | 0.45 |
+| Ti-Na2WO4/SiO2 | 2.2 | 0.79 | 0.86 | 0.74 |
+| Mn-Na2WO4/ZSM-5 | 3.3 | 0.42 | 0.79 | 0.31 |
+
+The trends are right, and between a fifth and more than half of the scatter in the C₂ yield is
+left unexplained: the kind of imperfect physics the advisor was designed around.
+
+**2. Does knowing the heat of reaction help on a real reactor?**
+(`validation/methanol_equilibrium.py`.) Methanol synthesis on an industrial Cu/ZnO/Al₂O₃ catalyst,
+Slotboom et al., Chem. Eng. J. 2020: the 94 plug-flow runs (CO₂ + H₂ feed, 178–260 °C, 20–50 bar,
+full outlet composition). Two reactions, both running both ways and close to equilibrium in much
+of the data: CO₂ + 3 H₂ ⇌ CH₃OH + H₂O gives off heat (−59 kJ/mol), CO₂ + H₂ ⇌ CO + H₂O takes it in
+(+40 kJ/mol; published equilibrium constants of Graaf et al.). The same reactions are fitted four
+times, as in `heat_study.py`. Typical miss on runs the model has not seen, in mol-% of the outlet
+(methanol / CO):
+
+| What the model is told about the heats | random halves (5 splits) | R² | fitted below 225 °C, scored on the 59 hotter runs | R² |
+|---|---|---|---|---|
+| told the published heats (methanol -59, shift +40 kJ/mol) | 0.37 / 0.23 | 0.74 / 0.93 | 0.43 / 0.21 | 0.67 / 0.89 |
+| told 'hardly any heat' (0 kJ/mol) | 0.53 / 0.56 | 0.45 / 0.57 | 0.78 / 0.80 | -0.10 / -0.54 |
+| told the wrong directions (+59 and -40 kJ/mol) | 0.62 / 0.90 | 0.24 / -0.10 | 1.11 / 1.26 | -1.22 / -2.84 |
+| not told that the reactions run both ways | 0.58 / 0.64 | 0.33 / 0.44 | 0.93 / 1.97 | -0.58 / -8.35 |
+
+![predicted against measured outlet of the hot runs](figures/validation_methanol_heat.png)
+
+Only the model told the true heats predicts the hot runs from the cold ones; told nothing, the
+wrong direction, or that the reactions run one way, it is worse than guessing the average
+(R² below zero). This is the equilibrium physics of 3.15 doing real work on real measurements.
+
+**3. Does the twin's ageing law describe a real catalyst?** (`validation/ageing_kaps.py`.) Kaps et
+al. (Max Planck Society, Edmond 2026) followed the activity of a commercial methanol catalyst at
+one reference condition for up to 162 days over three charges. Typical miss in points of activity
+(100 = fresh), and the practical question: from the first 30 days only, on which day will the
+activity reach 30 %?
+
+| Charge | Ageing law | fitted to all points | forecast from the first 30 days | 30 % expected on day | 30 % really reached on day |
+|---|---|---|---|---|---|
+| 5 (15 points, 119 days) | the twin's law: a constant share lost per day | 9.5 | 18.8 | 37 | 87 |
+| 5 (15 points, 119 days) | second order: fast at first, then slower | 3.7 | 6.2 | 51 | 87 |
+| 5 (15 points, 119 days) | order n, with n fitted | 3.0 | 7.1 | 95 | 87 |
+| 6 (43 points, 162 days) | the twin's law: a constant share lost per day | 13.5 | 25.5 | 38 | 86 |
+| 6 (43 points, 162 days) | second order: fast at first, then slower | 8.2 | 13.4 | 50 | 86 |
+| 6 (43 points, 162 days) | order n, with n fitted | 5.4 | 6.7 | 87 | 86 |
+
+![a real catalyst's activity and three ageing laws](figures/validation_ageing.png)
+
+**No.** The real catalyst loses activity fast at first and then ever more slowly; the twin's law
+(the same share lost every day) misses by 10 to 14 points and would have called for a change on
+day 37 or 38 where the catalyst really got there on day 86 or 87. A law with a fitted order
+(about 2.4 and 3.4 here) gets the day right for both charges. The *Catalyst health* card says so in
+its notes; fitting the order of the ageing is the next step for it.
+
 ## 4. Using the advisor
 
 ### 4.1 The web interface (`reactor_ui.py`)
@@ -809,11 +1003,13 @@ own machine (Python's own `http.server`; nothing is installed, nothing leaves th
 | Part of the page | What it does |
 |---|---|
 | **Steps** (top) | the four steps with what is done: build the reaction, add runs, get advice, see what was learned; each jumps to its part of the page. |
-| **Your reaction** | the reaction built from blocks (section 3.14): a diagram of the network, the blocks with a sentence each, *Add a block* (one-click blocks that fit, or *Build a block yourself*: what reacts, what it gives, reversible, sets free), the species with *reaches the outlet* for intermediates and a disposal cost, the checks (mass balance, to-do list), what the advisor will work with, *Use this reaction for the campaign* and *Compare rate laws in the Mechanism builder*. Six ready-made reactions, among them the two built-in networks. |
+| **Your reaction** | the reaction built from blocks (section 3.14): a diagram of the network, the blocks with a sentence each, *Add a block* (one-click blocks that fit, or *Build a block yourself*: what reacts, what it gives, reversible, sets free), the species with *reaches the outlet* for intermediates and a disposal cost, the checks (mass balance, to-do list), what the advisor will work with, *Use this reaction for the campaign* and *Compare rate laws in the Mechanism builder*. Six ready-made reactions, among them the two built-in networks. Every block says whether it gives off or takes in heat (asked when a block is built), and **Heat of reaction and equilibrium** draws the equilibrium ceiling of every two-way block against temperature (section 3.15). |
 | **Campaign** (left) | the reaction in use (the reactions written out), catalyst mass and BET area, largest change per run, safety ranges and fixed knobs, **product spec and budget** (minimum selectivity, maximum adiabatic temperature rise, runs you can still afford), cost per run and operating hours, prices, the virtual-reactor seed and catalyst ageing (% per day). Settings are all-or-nothing: a rejected value changes nothing. |
 | **What to run next** | the five set points as tiles with the change from the last run, expected profit with a likely range, why this run; *where this is heading* (predicted best settings, how many runs away); *is another run worth it?* (in money when a cost per run is given); *if you must run the plant today*; the probability of meeting the spec, and the mode (improve, walk toward the best, check, stay, recover). Buttons: get advice, run it on the virtual reactor, simulate 5 days, download `next_run.csv`. |
 | **Your runs** | type a run (set points in °C, bar, mL/min; GC as % or fractions; catalyst mass per run; hours on stream), edit or delete rows, import / export the CSV log, load the 5 screening runs on the virtual reactor. Conversion, selectivity, profit and the adiabatic temperature rise are worked out from the GC with the inert as internal standard. A set point repeated later in the log is what lets the model see catalyst drift. |
 | **What the model learned** | a card per reaction (activation energy with its likely range, how much faster per +10 °C), the plain-English notes (including product inhibition and catalyst ageing when the data show them), the Arrhenius plot with the uncertainty band, every GC number against the model. On the virtual reactor the true chemistry is drawn too; on a real one it is not known and not shown. |
+| **Catalyst health** | the activity of the bed as a share of fresh with its likely range and a chart against hours on stream; *Do a check run* (the first run of the bed repeated); what each check run shows by itself; when the bed reaches the activity you accept, what ageing costs, and the most profitable moment for a fresh bed once a cost is entered; *I changed the catalyst* restarts the hours on stream (section 3.16). |
+| **What the model takes into account** | 14 entries (mass balance, rate laws, heat and equilibrium, temperature rise, product blocking, ageing, the correction, the network check, hidden intermediates, operating rules, money, limits, planning, error bars), each *in use*, *waiting* or *not used here*, with what it is doing in this campaign; the ones in use are listed under every piece of advice (section 3.17). |
 | **Explore** | profit of every run with the model's estimate; *what-if* charts: expected profit as each knob moves while the others stay at the next run, your best run or the predicted best, with the one-step reachable band shaded. |
 | **Advisor version** (in *Campaign*) | v7 (the default): v6 plus a neural network alone in the committee, and the reaction network checked after every run and repaired when the GC readings disagree (section 3.8; when a search runs, *Get advice* can take up to a minute longer); v6 (network taken as given) or v5. With v7, *What the model learned* shows a **Reaction network in use** box: the reactions, what was changed from the network you set up and why, in plain words, and the last check. |
 | **Optional: profit vs purity trade-off** (folded away under *What to run next*) | the curve of the best profit the model expects at each selectivity to C, with 90 % ranges, your best and last runs, and a table of points (most profitable, balanced, most selective). It changes nothing unless you press *Aim here* on a row, which sets that point's selectivity as the minimum in the product spec and asks for advice again (section 3.10). |
@@ -1271,13 +1467,15 @@ profit objective and 20 seeds.
 | `discover_reactions.py` | v7 | the reaction finder on the command line |
 | `make_discovery_example.py`, `examples/discovery/` | v7 | builds the 7 example data files, the 4 candidate networks, `WORKED_EXAMPLE.md` and `finder_results.json` |
 | `make_finder_showcase.py`, `finder_showcase_sheet.py`, `examples/discovery/showcase/` | v7 | the showcase: 8 theoretical cases, what the finder returned (good or bad), the data sheet `finder_showcase.xlsx` |
-| `smart/blocks.py`, `test_blocks.py` | v7+ | the building blocks (section 3.14), 46 checks |
+| `smart/blocks.py`, `test_blocks.py` | v7+ | the building blocks (section 3.14), 51 checks |
+| `test_catalyst_heat.py`, `heat_study.py` | v7+ | heat of reaction and catalyst health (sections 3.15, 3.16): 49 checks; does telling the advisor the heat help? |
+| `validation/` (`fetch_data.py`, `ocm_replay.py`, `methanol_equilibrium.py`, `ageing_kaps.py`, `make_figures.py`, `make_dataset_sheet.py`, `public_datasets.xlsx`, `README.md`) | v7+ | checks against public real data (section 3.18) and the catalogue of 36 data sets; the data itself is downloaded, not stored |
 | `smart/mechanisms.py`, `smart/pretrain.py`, `make_mechanism_example.py`, `examples/mechanisms/`, `mechanism_nn_study.py`, `test_mechanisms.py` | v7+ | the mechanism builder, network pre-training, example logs and candidates, the network study, 50 checks |
 | `docs/mechanisms-physics-and-neural-networks.md` | docs | the workflow, where the physics is, the mechanisms for this reactor, neural networks for new reactions, small vs big networks, a 10-minute demo |
 | `reactor_ui.py`, `ui/` (`index.html`, `app.css`, `app.js`) | v4, v7 | the web interface (v7: reaction finder, v7 advisor, trade-off panel, mechanism builder) |
 | `reactor_advisor.py` | v3/v4, v7 | the command-line advisor (`--advisor v7`) |
 | `khare_demo.py` | v3/v4 | the 4-part demo for the supervisors |
-| `test_smart.py`, `test_reactor_ui.py` | v3–v7 | 132 + 56 checks |
+| `test_smart.py`, `test_reactor_ui.py` | v3–v7 | 132 + 59 checks |
 | `test_discovery.py`, `test_pareto.py` | v7 | 81 + 58 checks |
 | `presentation/` | | mid-term deck (17 October 2026, speaker script in the notes) and `midterm_script.md` with timings and prepared answers |
 | `digital-twin-fixed-bed-reactor.md`, `smart-advisor-model.md` | docs | the reactor model and what the advisor adds |
@@ -1293,10 +1491,11 @@ profit objective and 20 seeds.
 |---|---|---|---|
 | `python test_reactor_twin.py` | 11 | 1 s | atom balances, inert, mole fractions, yield identity, analytical solution, input guard |
 | `python test_smart.py` | 132 | ~8 min | `smart/systems.py` matches `reactor_twin.py`; surface-area invariance; fast solver vs LSODA; atom balances on both networks; dilution; equilibrium from thermodynamics; GC → flows → profit; kinetics recovered from clean data; screening runs and every policy within the step limits; safety box, fixed knobs, custom step limits; log round trip; v5: the model ladder picks plain / inhibition / ageing on data made that way, decay only with replicates, time on stream, adiabatic rise, virtual-reactor ageing, planner within step limits and spec (or recovering), calibration, check runs, cumulative profit; v6: stacking weights, noise-only data give a small correction, a knob-smooth error goes to the GP and a physics-shaped one to the networks, spread includes disagreement, networks only after 8 runs, v6 suggestions within the step limits; v7: the stand-alone network takes the weight when the physics is useless and little when it is right, its predictions stay within the profits seen plus half their range, a held-out run cannot widen the range it is judged against, the GP is refitted on every fold next to it, adding it changes nothing the other members compute, the v6 default is unchanged; `nn_only` stays within the step limits and recommends its best measured run; the network check (the right network passes, one without C + B → E fails and says why); the repair (adds the missing reaction and plans with it, leaves a right network alone, names one wrong reading instead of searching, takes a change back when its runs are edited, keeps to the time limit, waits after a search that changed nothing, works on the simple reaction); the v7 study's method definitions and stale-file detection; every v7-study method runs a short campaign within the step limits |
-| `python test_reactor_ui.py` | 56 | ~5 min | the web server's campaign logic: validation messages, °C/K, GC in %, cold runs, export/import round trip, settings all-or-nothing, fixed knobs and step limits honoured, virtual reactor uses the table's catalyst mass, one fit at a time, a change during a fit discards it, the advisor version is validated and v6 explains its committee weights; v7: the network box (shown only for v7; the given network kept when it explains the data); the trade-off curve (changes nothing by itself; *Aim here* sets the minimum selectivity and asks for advice again); the reaction finder (7 example files and 4 candidates, downloads, ranks the true network first on the 8-run campaign and says it matches the answer file, rate constants and parity chart, the next run within one step, a running search stopped at once) |
+| `python test_reactor_ui.py` | 59 | ~5 min | the web server's campaign logic: validation messages, °C/K, GC in %, cold runs, export/import round trip, settings all-or-nothing, fixed knobs and step limits honoured, virtual reactor uses the table's catalyst mass, one fit at a time, a change during a fit discards it, the advisor version is validated and v6 explains its committee weights; v7: the network box (shown only for v7; the given network kept when it explains the data); the trade-off curve (changes nothing by itself; *Aim here* sets the minimum selectivity and asks for advice again); the reaction finder (7 example files and 4 candidates, downloads, ranks the true network first on the 8-run campaign and says it matches the answer file, rate constants and parity chart, the next run within one step, a running search stopped at once) |
 | `python test_discovery.py` | 81 | ~8 min | reactions as text and plain-word errors; atom balance and the species table; the library (12 balanced reactions, no duplicates); the fast integrator within 2·10⁻³ of LSODA; zero-order rates; the example files re-calculated from their reactions, from rate laws written out by hand, and the hand calculation of `WORKED_EXAMPLE.md`; reading run logs; ranking truth > close > similar > far on the complex files and fitted constants close to the truth; ties reported as undecided; the discriminating run (inside the box, within one step); the misfit check and its one-bad-run test; one-step repair; the automatic search on the mystery file, from each wrong candidate, on the short campaign and on the zero-order file; the time limit; the command line. `--quick` skips the searches; `--thorough` adds one hard search |
 | `python test_pareto.py` | 58 | ~1 min | the non-dominated filter; on a fitted advisor: the curve takes under 10 s and leaves the advisor unchanged, is sorted and non-dominated, stays inside the box with enough flow, has its markers (no balanced point on a straight curve), agrees with the advisor's own plan, and no other setting beats it by more than 5 % of its top profit; safety ranges and fixed knobs; the no-profit and no-trade-off cases; `spec_for_point`; the true curve and the comparison with it; v6 and the simple reactor |
-| `python test_blocks.py` | 46 | ~20 s | names and roles, plain-word errors; mass balance from the blocks, reachability, loose intermediates, Hess's law over two routes; the advisor's reactor model = the mechanism builder on four networks; a hidden intermediate as one overall reaction against the explicit steps, chains and carriers; the built-in networks as blocks = the built-in systems; every suggestion can be added; the page's server calls: check, use, virtual runs, advice on a block-built reaction, the refusals |
+| `python test_blocks.py` | 51 | ~20 s | names and roles, plain-word errors; mass balance from the blocks, reachability, loose intermediates, Hess's law over two routes; the advisor's reactor model = the mechanism builder on four networks; a hidden intermediate as one overall reaction against the explicit steps, chains and carriers; the built-in networks as blocks = the built-in systems; every suggestion can be added; the page's server calls: check, use, virtual runs, advice on a block-built reaction, the refusals |
+| `python test_catalyst_heat.py` | 49 | ~4 min | heat in words; the equilibrium ceiling obeys the law of mass action and equals the reactor model run to equilibrium; the three heat choices reach the reactor model; the time-on-stream clock restarts at a fresh bed and nothing changes when it does not; on the virtual reactor: check runs, ageing found within 8 points of the real activity, a stable catalyst called stable, the when-to-change rule, a fresh bed, export and import of the mark; plain-word refusals; the 14 entries of what the model takes into account |
 | `python test_mechanisms.py` | 50 | ~2 min | reading reactions and plain-word errors, templates round-trip; element balance from formulas, site balance; elements conserved through the bed (gas, surface and redox mechanisms), coverages add to one; limits: weak adsorption LH = power law, elementary steps with fast adsorption = the LH rate law; degree of rate control adds to one and finds the slow step, adsorption quasi-equilibrated; the page's server calls; ranking on the consecutive example (truth first, within the noise, wrong ones rejected, Ea recovered), the next run inside the range of the runs |
 | `python test_bo.py` | 29 | ~5 min | likelihood gradients, match with scikit-learn, ARD, posterior sampling, every v2 strategy runs, GP + EI converges on a toy problem |
 
@@ -1315,7 +1514,10 @@ the finder proposes. They are plausible numbers, not measured ones.
 
 Where the plan presented at the mid-term (17 October 2026) stands, and what comes next:
 
-1. **Make the numbers real** (open). No real data has been used yet. Collect real kinetics and
+1. **Make the numbers real** (open). Public real data has now been used for three checks (section
+   3.18: the advisor replayed on a methane-coupling data set, the equilibrium physics on methanol
+   synthesis, the ageing law on a 162-day activity record, the last of which the twin fails), but
+   nothing from our own reactor yet. Collect real kinetics and
    prices and a real GC log from the Micromeritics reactor with Prof. Khare (`reactor_ui.py` imports
    a log as is); rerun `khare_demo.py`, the v2 benchmark and the reaction finder on it; measure how
    far the textbook model is from the real reactor and how much the correction must carry. Hardware

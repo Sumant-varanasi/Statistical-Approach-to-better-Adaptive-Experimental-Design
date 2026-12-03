@@ -1,7 +1,7 @@
 """
 Checks of the building blocks (smart/blocks.py) and of a campaign on a block-built reaction.
 
-    python test_blocks.py           # ~2 min
+    python test_blocks.py           # 51 checks, ~20 s
 
   1. names and roles; reading a network; plain-word errors
   2. the physics checks: mass balance from the blocks, reachability, loose intermediates,

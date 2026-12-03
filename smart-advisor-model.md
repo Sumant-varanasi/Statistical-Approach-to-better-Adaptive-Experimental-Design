@@ -535,6 +535,56 @@ overall reaction cancels. `to_system` replaces the steps by this reaction (sever
 intermediates in a chain are done one after the other) and leaves $X$ out of the species; with
 $k_2 = 10^4 k_1$ the explicit steps and the overall reaction differ by 0.0007 mol-% (`test_blocks.py`).
 
+### 8.9 Heat of reaction on the page, and the health of the catalyst
+
+**Equilibrium ceiling of a block** (`blocks.equilibrium_ceiling`). A block with reactants $R$ (with
+multiplicity $c_s$ for species $s$), heat $\Delta H$ and entropy $\Delta S$ has
+$K(T) = \exp(-\Delta H / RT + \Delta S / R)$. Starting from its reactants in the proportions it
+uses them ($n_r$ molecules) with $n_I$ moles of inert, at extent $x \in (0, 1)$ the mixture holds
+$c_s (1 - x)$ of each reactant, $x$ of each of the $n_p$ products and
+$n_\text{tot} = n_r (1 - x) + n_p x + n_I$ in all. The ceiling is the $x$ at which
+
+$$\frac{\prod_{p} \left(x P / n_\text{tot}\right)}{\prod_{s} \left(c_s (1 - x) P / n_\text{tot}\right)^{c_s}} = K(T),$$
+
+found by bisection (the left side rises steadily with $x$). The page draws it over the
+temperature range of the reactor at the base-case pressure and dilution. It is the same law of
+mass action as in the rate laws, so the reactor model run with a large bed stops there
+(`test_catalyst_heat.py`: agreement to 2·10⁻³ at three temperatures). For a block that gives off
+heat the ceiling falls with temperature, for one that takes in heat it rises. For a one-way block
+the heat only enters the adiabatic temperature rise (section 8.3).
+
+**The time-on-stream clock.** The activity term of 8.1 is $a = \exp(-d\,t)$ with $t$ the hours on
+stream of the bed before a run. By default $t_i = \sum_{k<i} h_k$. When a fresh bed of the same
+catalyst is loaded before run $m$, the clock starts again: $t_m = 0$, and so on from there
+(`KineticFit.fit(t_rows=)`, `SmartAdvisor.update(tos=, t_next=)`). The kinetics are fitted to all
+runs of all beds; only $t$ differs. Without a change of bed nothing is passed and every earlier
+result is reproduced exactly.
+
+**A check run by itself.** A run that repeats run $i$ of the same bed at run $j$ gives, without any
+model, the activity ratio
+
+$$\frac{a_j}{a_i} \approx \frac{\ln(1 - X_j)}{\ln(1 - X_i)},$$
+
+exact for a first-order reaction in plug flow, a fair guide otherwise ($X$ = conversion of A). The
+page shows it next to the fitted value.
+
+**When to change the catalyst.** With the fitted $d$ (and its spread over the plausible
+chemistries), the activity now is $\exp(-d\,t_\text{now})$ and the limit $a_\text{min}$ the operator
+accepts is reached at $t = \ln(1 / a_\text{min}) / d$. If a change costs $C$ and stops production
+for $h$ hours, the page also gives the cycle length $\tau$ that earns most per hour over the whole
+cycle,
+
+$$\tau^\ast = \arg\max_\tau \; \frac{\int_0^\tau p(t)\,dt - C}{\tau + h},$$
+
+where $p(t)$ is the profit per hour the model expects at the best settings found so far when the
+bed is $t$ hours old. Changing earlier wastes catalyst, later loses more product than the bed costs.
+
+**What it leaves out.** One loss rate for the whole campaign: the virtual reactor's true loss is
+faster when hotter and with more A, and a real copper catalyst was found to age fast at first and
+then slowly (section 3.18 of the README: the constant-share law called for a change on day 37 where
+the real catalyst got there on day 86). $p(t)$ is taken at fixed settings, although the advisor
+would re-tune them as the bed ages. Both make the rule err on the early side.
+
 ## 9. Baselines
 
 - **Rules of thumb (script)** (`ChemistPolicy`, a scripted policy, not a human): read conversion

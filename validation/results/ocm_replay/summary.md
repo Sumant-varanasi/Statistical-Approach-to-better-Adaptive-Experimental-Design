@@ -1,0 +1,11 @@
+# Replay on real data: oxidative coupling of methane (Nguyen et al., ACS Catal. 2020)
+
+10 catalysts x 3 starting points, 20 runs per campaign (5 first runs + 15 chosen), out of 216 measured conditions per catalyst. Score: best C2 yield found, as % of the best of the 216.
+
+| Method | campaigns | after 10 runs | after 15 runs | after 20 runs | reached 95 % of the best | runs needed for that | found the very best |
+|---|---|---|---|---|---|---|---|
+| the advisor (physics + Gaussian-process correction, v5) | 30 | 83.0 % | 90.7 % | 93.7 +- 7.9 % | 17 of 30 (57 %) | 12.0 | 10 |
+| the physics model alone (no correction) | 30 | 84.4 % | 89.7 % | 93.4 +- 8.3 % | 15 of 30 (50 %) | 11.7 | 9 |
+| Bayesian optimisation without chemistry (Gaussian process + EI) | 30 | 78.1 % | 83.4 % | 88.0 +- 9.0 % | 8 of 30 (27 %) | 16.9 | 5 |
+| one factor at a time (the classical lab routine) | 30 | 81.6 % | 84.8 % | 87.6 +- 4.9 % | 2 of 30 (7 %) | 19.5 | 0 |
+| random choice | 300 | 77.6 % | 84.1 % | 86.5 +- 8.5 % | 51 of 300 (17 %) | 11.2 | 16 |
