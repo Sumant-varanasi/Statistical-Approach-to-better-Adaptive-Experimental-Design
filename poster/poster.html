@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ACOD310 poster: Smart optimisation of a catalytic fixed-bed reactor</title>
+<!--
+  A0 portrait (841 x 1189 mm).  Build the PDF with:   python poster/build_poster.py
+  The figures in fig/ are drawn by make_poster_figures.py from validation/results/*/summary.json.
+  Sizes are in millimetres and points, so what you set here is what is printed.
+-->
+<style>
+@page { size: 841mm 1189mm; margin: 0 }
+:root {
+  --ink: #141820; --ink2: #4a5160; --line: #d3d8e1; --bg: #edf0f5; --card: #ffffff; --navy: #0f2540;
+  --blue: #2a78d6; --orange: #eb6834; --green: #1baf7a; --yellow: #eda100; --pink: #e87ba4;
+  --tint-blue: #e9f1fc; --tint-orange: #fdefe7; --tint-grey: #f1f3f7;
+}
+* { box-sizing: border-box }
+html, body { margin: 0; padding: 0 }
+body {
+  width: 841mm; height: 1189mm; overflow: hidden; background: var(--bg); color: var(--ink);
+  font-family: "Segoe UI", Arial, Helvetica, sans-serif; font-size: 24pt; line-height: 1.3;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.poster { height: 1189mm; display: flex; flex-direction: column }
+p { margin: 0 0 3.5mm }
+p:last-child { margin-bottom: 0 }
+b, strong { font-weight: 700 }
+sup { font-size: 0.62em; line-height: 0 }
+
+/* ---------------------------------------------------------------- header */
+header { background: var(--navy); color: #fff; padding: 11mm 24mm 9.5mm; border-bottom: 3mm solid var(--orange); flex: none }
+.kicker { font-size: 22pt; letter-spacing: 0.16em; text-transform: uppercase; color: #9cc2f3; font-weight: 600 }
+h1 { font-size: 90pt; line-height: 1.05; margin: 2mm 0 3mm; font-weight: 700; letter-spacing: -0.012em; white-space: nowrap }
+.sub { font-size: 35pt; line-height: 1.2; color: #dce7f6 }
+.people { display: flex; justify-content: space-between; align-items: flex-end; margin-top: 6.5mm; font-size: 28pt; line-height: 1.25 }
+.people .who b { font-size: 32pt }
+.people .lab { color: #9cc2f3; font-size: 20pt; letter-spacing: 0.1em; text-transform: uppercase; display: block; margin-bottom: 0.5mm }
+.people > div { flex: none }
+.people .inst { text-align: right }
+
+/* ---------------------------------------------------------------- layout */
+main { flex: 1; min-height: 0; padding: 8mm 24mm 0; display: flex; flex-direction: column; justify-content: space-between }
+.row { display: grid; gap: 8mm }
+.card { background: var(--card); border: 0.4mm solid var(--line); border-radius: 5mm; padding: 7.5mm 10.5mm 8mm; min-width: 0 }
+h2 { font-size: 37pt; line-height: 1.1; margin: 0 0 4.5mm; display: flex; align-items: center; gap: 4.5mm; font-weight: 700; letter-spacing: -0.005em }
+h2 .n { background: var(--navy); color: #fff; border-radius: 50%; width: 15.5mm; height: 15.5mm; flex: none; display: inline-flex;
+        align-items: center; justify-content: center; font-size: 27pt; font-weight: 700 }
+.small { font-size: 20.5pt; line-height: 1.3; color: var(--ink2) }
+.aim { background: var(--tint-blue); border-left: 2mm solid var(--blue); border-radius: 2mm; padding: 3.5mm 5mm; margin-top: 4mm }
+
+/* ---------------------------------------------------------------- headline numbers */
+.tiles { grid-template-columns: repeat(4, 1fr) }
+.tile { background: var(--card); border: 0.4mm solid var(--line); border-top: 2.4mm solid var(--blue); border-radius: 4mm; padding: 4.5mm 8mm 5.5mm }
+.tile.o { border-top-color: var(--orange) }
+.tile .big { font-size: 60pt; font-weight: 700; line-height: 1.1; letter-spacing: -0.015em; white-space: nowrap }
+.tile .big span { font-size: 31pt; font-weight: 600; color: var(--ink2); letter-spacing: 0 }
+.tile .what { font-size: 20.5pt; line-height: 1.27; color: var(--ink2); margin-top: 1.5mm }
+
+/* ---------------------------------------------------------------- built in / learned */
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 7mm; margin-top: 4.5mm }
+.two > div { border-radius: 3mm; padding: 4.5mm 6mm 5mm }
+.two .phys { background: var(--tint-blue) }
+.two .data { background: var(--tint-orange) }
+.two h3 { font-size: 23pt; margin: 0 0 2mm; text-transform: uppercase; letter-spacing: 0.07em }
+.two .phys h3 { color: #1c5aa8 }
+.two .data h3 { color: #b4441a }
+.two ul { margin: 0; padding-left: 7mm; font-size: 22.5pt; line-height: 1.27 }
+.two li { margin: 1.2mm 0 }
+
+/* ---------------------------------------------------------------- the loop */
+.loop { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12mm; margin-top: 1mm }
+.step { position: relative; border-radius: 3.5mm; padding: 4.5mm 5mm 5mm; background: var(--tint-grey); font-size: 20.5pt; line-height: 1.27; color: #2a3140 }
+.step b { display: flex; align-items: center; gap: 3mm; font-size: 24.5pt; line-height: 1.12; color: var(--ink); margin-bottom: 2.5mm; min-height: 20mm }
+.step b i { font-style: normal; flex: none; width: 11mm; height: 11mm; border-radius: 50%; background: var(--navy); color: #fff; display: inline-flex;
+            align-items: center; justify-content: center; font-size: 20pt }
+.step.phys { background: var(--tint-blue) }
+.step.data { background: var(--tint-orange) }
+.step:not(:last-child)::after { content: "\2192"; position: absolute; right: -11.2mm; top: 50%; transform: translateY(-58%); width: 10.4mm; text-align: center;
+               font-size: 34pt; font-weight: 700; color: var(--navy) }
+.back { margin-top: 3.5mm; display: flex; align-items: center; gap: 4mm; font-size: 22.5pt; color: var(--ink) }
+.back .bar { flex: 1; height: 0; border-top: 0.9mm dashed var(--navy); position: relative }
+.back .bar.l::before { content: ""; position: absolute; left: -0.3mm; top: -3.2mm; border: 2.7mm solid transparent; border-right-color: var(--navy); border-left: 0 }
+.key { display: flex; gap: 9mm; font-size: 20pt; color: var(--ink2); margin-top: 3mm }
+.key span::before { content: ""; display: inline-block; width: 6mm; height: 6mm; border-radius: 1.3mm; margin-right: 2.2mm; vertical-align: -0.9mm; background: var(--tint-grey); border: 0.3mm solid var(--line) }
+.key .p::before { background: var(--tint-blue); border-color: #b9d2f3 }
+.key .d::before { background: var(--tint-orange); border-color: #f4c9b4 }
+
+/* ---------------------------------------------------------------- figures */
+.charts { display: grid; grid-template-columns: 292mm 258mm 205mm; gap: 8mm; margin-top: 4mm }
+.chart h3 { font-size: 26.5pt; margin: 0; line-height: 1.15 }
+.chart .cap { font-size: 20.5pt; color: var(--ink2); margin: 0.6mm 0 1.5mm }
+.chart img, .fig img { display: block; width: 100% }
+.take { background: var(--tint-grey); border-radius: 3mm; padding: 3.5mm 5mm; font-size: 21pt; line-height: 1.27; margin-top: 2mm }
+.fig { margin-top: 2mm }
+.shot { border: 0.5mm solid var(--line); border-radius: 3mm; overflow: hidden; box-shadow: 0 1.2mm 4mm rgba(15, 37, 64, 0.12) }
+.shot img { display: block; width: 100% }
+.tool { display: grid; grid-template-columns: 236mm 1fr; gap: 9mm; align-items: start }
+ul.plain { margin: 0; padding-left: 7mm; font-size: 22.5pt; line-height: 1.28 }
+ul.plain li { margin: 0 0 2.2mm }
+.chips { display: flex; flex-wrap: wrap; gap: 2.2mm 2.5mm; margin-top: 3.5mm }
+.chips span { background: var(--tint-grey); border: 0.3mm solid var(--line); border-radius: 10mm; padding: 1mm 4.2mm 1.4mm; font-size: 18.5pt; white-space: nowrap }
+.refs { font-size: 19pt; line-height: 1.28; color: var(--ink2) }
+.refs p { margin-bottom: 1.6mm }
+h4 { font-size: 23pt; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink2); margin: 5mm 0 2mm }
+
+/* ---------------------------------------------------------------- footer */
+footer { flex: none; display: flex; justify-content: space-between; align-items: center; padding: 4.5mm 24mm 6.5mm; font-size: 19.5pt; color: var(--ink2) }
+footer b { color: var(--ink) }
+</style>
+</head>
+<body>
+<div class="poster">
+
+<header>
+  <div class="kicker">ACOD310 &nbsp;·&nbsp; Project poster &nbsp;·&nbsp; December 2026</div>
+  <h1>Smart optimisation of a catalytic fixed-bed reactor</h1>
+  <div class="sub">A digital twin and a physics-informed advisor that reach the best operating point in fewer experiments</div>
+  <div class="people">
+    <div class="who"><span class="lab">Team</span><b>Sumant Varanasi &nbsp;·&nbsp; Parva Chaudhary</b></div>
+    <div><span class="lab">Supervisors</span>Prof. Rachit Khare &nbsp;·&nbsp; Prof. Rahul Singh</div>
+    <div class="inst"><span class="lab">Institute</span>Indian Institute of Technology Delhi – Abu Dhabi</div>
+  </div>
+</header>
+
+<main>
+
+<!-- ============================================================ headline numbers -->
+<div class="row tiles">
+  <div class="tile"><div class="big">9–10 runs</div>
+    <div class="what">to reach 90 % of the best profit on the virtual reactor. A rule-of-thumb routine needs 21 or more.</div></div>
+  <div class="tile o"><div class="big">96 % <span>vs 90 %</span></div>
+    <div class="what">of the best yield in real methane-coupling data after 20 runs: our advisor against a rule of thumb.</div></div>
+  <div class="tile o"><div class="big">97 % <span>vs 65 %</span></div>
+    <div class="what">of the best yield in real methanol-synthesis data after 15 runs: our advisor against a rule of thumb.</div></div>
+  <div class="tile"><div class="big">15.7 → 3.4</div>
+    <div class="what">points of yield: the model's error on conditions it has never seen, as results are fed back.</div></div>
+</div>
+
+<!-- ============================================================ problem and idea -->
+<div class="row" style="grid-template-columns: 300mm 1fr">
+  <section class="card">
+    <h2><span class="n">1</span>The problem</h2>
+    <p>One run on the fixed-bed reactor takes a day. Five knobs can move between runs: pressure, the flows of the two feeds and of the inert gas, and temperature. Each may change only a small step per run, and the catalyst is loaded once.</p>
+    <p>Changing one knob at a time, or following rules of thumb, uses up weeks of runs before the best settings are found.</p>
+    <p class="aim"><b>Aim.</b> A tool that tells the operator what to run next and reaches the best operating point in as few runs as possible.</p>
+  </section>
+  <section class="card">
+    <h2><span class="n">2</span>The idea: the physics steers, the data correct it</h2>
+    <p>A black-box optimiser sees one number per run and must learn the whole landscape from scratch. Our advisor reads the full outlet composition from the gas chromatograph (GC) and reasons with a model of the reactor, a <b>digital twin</b> of the catalyst bed. It learns from the runs only what the physics does not already say.</p>
+    <div class="two">
+      <div class="phys"><h3>Built in: the physics</h3>
+        <ul><li>the reactions and the mass balance over the bed</li><li>how rates rise with temperature (Arrhenius)</li><li>the equilibrium limit, from the heat of reaction</li><li>how a real reactor is run: fixed catalyst, step limits, prices</li></ul></div>
+      <div class="data"><h3>Learned from the runs</h3>
+        <ul><li>rate constant and activation energy of every reaction</li><li>product blocking and catalyst ageing, when seen</li><li>a correction for whatever the physics misses</li><li>a change of the reactions, if the GC demands it</li></ul></div>
+    </div>
+  </section>
+</div>
+
+<!-- ============================================================ the loop -->
+<section class="card">
+  <h2><span class="n">3</span>How the advisor works: one loop per run</h2>
+  <div class="loop">
+    <div class="step"><b><i>1</i>Run the reactor</b>One run at the advised settings. Each knob moves only one allowed step.</div>
+    <div class="step"><b><i>2</i>Read the GC</b>The outlet composition: feeds, product and by-products. This is the feedback.</div>
+    <div class="step phys"><b><i>3</i>Fit the chemistry</b>Rate constants and activation energies, fitted again to all runs so far.</div>
+    <div class="step phys"><b><i>4</i>Check the reactions</b>If they cannot explain the GC readings, one is added, removed or replaced.</div>
+    <div class="step data"><b><i>5</i>Correct the physics</b>A Gaussian process and small neural networks learn the remaining error.</div>
+    <div class="step"><b><i>6</i>Plan the next run</b>Predict profit everywhere, look several runs ahead, take the best allowed step.</div>
+  </div>
+  <div class="back"><span class="bar l"></span><span>every result goes back in, and the whole model is fitted again before the next advice</span><span class="bar"></span></div>
+  <div class="key"><span class="p">the physics</span><span class="d">learned from data: each learner is trusted by how well it predicts runs it has not seen</span></div>
+</section>
+
+<!-- ============================================================ real data -->
+<section class="card">
+  <h2><span class="n">4</span>Tested on real data: ahead of a rule of thumb, and it learns</h2>
+  <p>The advisor was replayed on measurements published by other groups. It may only pick conditions that were really measured, and the result of each run is looked up in the published table: nothing is simulated. Every method starts from the same 5 runs. The <b>rule of thumb</b> is a fixed script: read the conversion and selectivity of the best run so far, apply the textbook rule, repeat a change that worked.</p>
+  <div class="charts">
+    <div class="chart">
+      <h3>Methane coupling<sup> [1]</sup></h3>
+      <div class="cap">10 catalysts × 3 starts, 216 measured conditions each</div>
+      <img src="fig/ocm.svg" alt="Best yield found against runs on methane coupling: our advisor 96 %, rule of thumb 90 %">
+      <div class="take"><b>Ahead of the rule of thumb in 20 of 30 campaigns</b>, behind in 8 (paired test, p = 0.014). The older version's lead is too small to be sure of.</div>
+    </div>
+    <div class="chart">
+      <h3>Methanol synthesis<sup> [2]</sup></h3>
+      <div class="cap">83 measured runs, 10 starts</div>
+      <img src="fig/methanol.svg" alt="Best yield found against runs on methanol synthesis: our advisor 97 %, rule of thumb 65 %">
+      <div class="take"><b>Ahead in 10 of 10.</b> A lopsided table, though: 65 of the 83 runs are at one pressure, so even random choice does well.</div>
+    </div>
+    <div class="chart">
+      <h3>Does it learn from the feedback?</h3>
+      <div class="cap">its error on conditions it was never given</div>
+      <img src="fig/learning.svg" alt="The model's miss on unseen conditions falls from 15.7 to 3.4 points and from 4.7 to 2.9 points">
+      <div class="take"><b>Yes.</b> With the feedback switched off after run 5, it falls from 94 % to 79 % on methane coupling.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ three smaller results -->
+<div class="row" style="grid-template-columns: repeat(3, 1fr)">
+  <section class="card">
+    <h2><span class="n">5</span>On the virtual reactor</h2>
+    <p class="small">The twin's own reactor, with placeholder kinetics and prices: 10 campaigns of 25 runs per method, run the way a real reactor is.</p>
+    <div class="fig"><img src="fig/virtual.svg" alt="Runs needed to reach 90 % of the best profit: our advisor 9 to 9.5, rule of thumb 21 or more"></div>
+    <div class="take">Given a model with a reaction missing, it notices from the GC readings and puts it back by run 6 (median; 10 of 10 campaigns).</div>
+  </section>
+  <section class="card">
+    <h2><span class="n">6</span>The heat of reaction pays</h2>
+    <p class="small">Methanol synthesis is limited by equilibrium, which moves with temperature. Fitted on 35 real runs below 225 °C, the model predicts 59 hotter ones<sup> [2]</sup>. What was it told?</p>
+    <div class="fig"><img src="fig/heat.svg" alt="Typical miss on hot runs by what the model is told about the heats of reaction"></div>
+    <div class="take">Told the published heats, it predicts the hot runs (R² 0.67 and 0.89). Told anything else, it fails (R² below zero).</div>
+  </section>
+  <section class="card">
+    <h2><span class="n">7</span>Ageing: the check that failed</h2>
+    <p class="small">A real methanol catalyst<sup> [3]</sup> ages fast at first, then slowly. The twin's first ageing law, the same share lost every day, could not follow that.</p>
+    <div class="fig"><img src="fig/ageing.svg" alt="A real catalyst's activity over 162 days with two ageing laws fitted to its first 30 days"></div>
+    <div class="take">So the model was changed: it now also fits the order of the ageing, and the page says when a change of catalyst pays.</div>
+  </section>
+</div>
+
+<!-- ============================================================ the tool, limits -->
+<div class="row" style="grid-template-columns: 1fr 270mm">
+  <section class="card">
+    <h2><span class="n">8</span>The tool: a web page for the person running the reactor</h2>
+    <div class="tool">
+      <div class="shot"><img src="fig/ui_advice.png" alt="The advice card of the web page: the next run, the expected profit and the reasons"></div>
+      <div>
+        <ul class="plain">
+          <li>Type in or import the GC readings; get <b>the next run with the reasons</b>, the expected profit and its likely range.</li>
+          <li>See what it learned about the chemistry, and <b>when a change of catalyst pays</b>.</li>
+          <li>Build your own reaction from blocks, or compare rate laws in the mechanism builder.</li>
+          <li>Runs on your own computer. About 500 automated checks.</li>
+        </ul>
+        <div class="small" style="margin-top: 4mm"><b style="color: var(--ink)">What the model takes into account</b></div>
+        <div class="chips"><span>mass balance</span><span>rate laws and temperature</span><span>heat of reaction and equilibrium</span><span>temperature rise in the bed</span><span>product blocking</span><span>catalyst ageing</span><span>learning what the physics misses</span><span>checking the reactions</span><span>hidden intermediates</span><span>fixed catalyst and step limits</span><span>profit, not just yield</span><span>product and safety limits</span><span>planning several runs ahead</span><span>honest error bars</span></div>
+      </div>
+    </div>
+  </section>
+  <section class="card">
+    <h2><span class="n">9</span>Limits and next steps</h2>
+    <ul class="plain">
+      <li>The twin's kinetics and prices are <b>placeholders</b> until we have real ones and a GC log from our reactor.</li>
+      <li>The real-data test replays published tables. Thirty campaigns on ten similar catalysts is a first check, not a benchmark.</li>
+      <li>The rules of thumb are our own scripts.</li>
+      <li><b>Next:</b> the advisor on the Micromeritics reactor itself.</li>
+    </ul>
+    <h4>Data</h4>
+    <div class="refs">
+      <p>[1] Nguyen et al., ACS Catal. 2020, 10, 921–932.</p>
+      <p>[2] Slotboom et al., Chem. Eng. J. 2020, 389, 124181.</p>
+      <p>[3] Kaps et al., Edmond (Max Planck Society) 2026, doi 10.17617/3.ANXNFF.</p>
+    </div>
+  </section>
+</div>
+
+</main>
+
+<footer>
+  <div>We thank <b>Prof. Rachit Khare</b> and <b>Prof. Rahul Singh</b> for their guidance.</div>
+  <div>Code and full results: <b>github.com/Sumant-varanasi/Statistical-Approach-to-better-Adaptive-Experimental-Design</b></div>
+</footer>
+
+</div>
+</body>
+</html>

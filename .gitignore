@@ -15,3 +15,6 @@ validation/data/
 showcase_output/
 showcase_results.html
 ACOD310-demo.zip
+
+# the poster: the picture build_poster.py writes to look at (the PDF is committed)
+poster/preview.png

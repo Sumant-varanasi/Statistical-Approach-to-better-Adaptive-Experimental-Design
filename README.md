@@ -1260,6 +1260,22 @@ data sets and the stored results into `ACOD310-demo.zip` (2.4 MB, runs on its ow
 The zip holds the two methane-coupling files, which may not be passed on, so it is git-ignored:
 show it, do not post it.
 
+### 4.5 The poster (`poster/`)
+
+`poster/ACOD310_poster_A0.pdf` is the project poster: one A0 portrait page (841 x 1189 mm), vector
+figures, fonts embedded. Its source is `poster/poster.html`, plain HTML and CSS sized in millimetres
+and points, so the text can be changed in any editor.
+
+```bash
+python poster/make_poster_figures.py    # the six figures, from validation/results/*/summary.json (poster/fig/*.svg)
+python poster/build_poster.py           # prints poster.html to the PDF with the Chrome or Edge on the computer,
+                                        # checks that it is one A0 page, and writes preview.png to look at
+```
+
+The figures are drawn at the size they are printed (type of 20 to 22 pt). The picture of the web
+page (`poster/fig/ui_advice.png`) is a screenshot of the advice card after a 17-run campaign on the
+virtual reactor.
+
 ---
 
 ## 5. How the advisor is built (`smart/`)
@@ -1660,6 +1676,7 @@ profit objective and 20 seeds.
 | `reactor_ui.py`, `ui/` (`index.html`, `app.css`, `app.js`) | v4, v7 | the web interface (v7: reaction finder, v7 advisor, trade-off panel, mechanism builder) |
 | `reactor_advisor.py` | v3/v4, v7 | the command-line advisor (`--advisor v7`) |
 | `khare_demo.py` | v3/v4 | the 4-part demo for the supervisors |
+| `poster/` (`poster.html`, `make_poster_figures.py`, `build_poster.py`, `fig/`, `ACOD310_poster_A0.pdf`) | v7+ | the A0 poster and what builds it (section 4.5) |
 | `showcase.py`, `make_demo_zip.py` | v7+ | the menu for a meeting (the page, the fit on real data, the live loop against the rule of thumb, the stored results) and the zip that carries it (section 4.4) |
 | `test_smart.py`, `test_reactor_ui.py` | v3–v7 | 132 + 59 checks |
 | `test_discovery.py`, `test_pareto.py` | v7 | 81 + 58 checks |
