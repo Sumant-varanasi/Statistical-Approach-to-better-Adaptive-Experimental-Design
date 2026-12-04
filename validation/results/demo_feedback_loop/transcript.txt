@@ -1,0 +1,71 @@
+
+Catalyst Mn-Na2WO4/SiO2: 216 measured conditions, best C2 yield in the table 21.0 % (at 800 C, CH4 3.0, O2 1.5, Ar 10.5 mL/min).
+The advisor and the rule of thumb are given the same 5 first runs:
+
+   run 1: 700 C, CH4 7.7, O2 1.3, Ar 6.0 mL/min            -> C2 yield  1.65 %
+   run 2: 750 C, CH4 7.7, O2 1.3, Ar 6.0 mL/min            -> C2 yield  9.47 %
+   run 3: 700 C, CH4 7.2, O2 1.8, Ar 6.0 mL/min            -> C2 yield  2.16 %
+   run 4: 700 C, CH4 3.9, O2 0.6, Ar 10.5 mL/min           -> C2 yield  0.80 %
+   run 5: 700 C, CH4 10.3, O2 1.7, Ar 8.0 mL/min           -> C2 yield  1.18 %
+
+   best so far: 9.47 %  (45 % of the best there is)
+
+--- run 6 --------------------------------------------------------------------------------------------
+   The model, fitted to the 5 first runs, misses the C2 yield of the 211 conditions it has not seen by 25.0 points on average.
+   ADVISOR      advises 750 C, CH4 8.0, O2 4.0, Ar 8.0 mL/min
+                expects 11.3 % (likely 10.7 to 12.0);  measured: 15.37 %   -> best so far 15.37 % (73 %)
+   RULE OF THUMB  conversion is poor at the best run, so more oxygen: 750 C, CH4 7.2, O2 1.8, Ar 6.0 mL/min
+                measured: 12.63 %   -> best so far 12.63 % (60 %)
+--- run 7 --------------------------------------------------------------------------------------------
+   Fed back: run 6 gave 15.37 % (the model had expected 11.32). Fitted again on 6 runs:
+      its miss on the 210 conditions it has not seen: 24.95 -> 6.07 points; fitted activation energy of 'methane to CO': 159 -> 409 kJ/mol
+      the condition it now believes best: 800 C, CH4 4.0, O2 2.0, Ar 14.0 mL/min  (changed)
+   ADVISOR      advises 775 C, CH4 3.0, O2 1.5, Ar 10.5 mL/min
+                expects 24.4 % (likely 1.4 to 47.3);  measured: 17.16 %   -> best so far 17.16 % (82 %)
+   RULE OF THUMB  that worked, so more oxygen again: 750 C, CH4 6.8, O2 2.3, Ar 6.0 mL/min
+                measured: 14.13 %   -> best so far 14.13 % (67 %)
+--- run 8 --------------------------------------------------------------------------------------------
+   Fed back: run 7 gave 17.16 % (the model had expected 24.37). Fitted again on 7 runs:
+      its miss on the 209 conditions it has not seen: 6.07 -> 5.93 points; fitted activation energy of 'CO to CO2': -90 -> 11 kJ/mol
+      the condition it now believes best: 850 C, CH4 4.0, O2 2.0, Ar 14.0 mL/min  (changed)
+   ADVISOR      advises 800 C, CH4 4.0, O2 2.0, Ar 14.0 mL/min
+                expects 20.4 % (likely 0.3 to 40.5);  measured: 20.88 %   -> best so far 20.88 % (99 %)
+   RULE OF THUMB  that worked, so more oxygen again: 750 C, CH4 6.0, O2 3.0, Ar 6.0 mL/min
+                measured: 16.12 %   -> best so far 16.12 % (77 %)
+--- run 9 --------------------------------------------------------------------------------------------
+   Fed back: run 8 gave 20.88 % (the model had expected 20.40). Fitted again on 8 runs:
+      its miss on the 208 conditions it has not seen: 5.93 -> 6.40 points; fitted activation energy of 'methane to CO': 318 -> 283 kJ/mol
+      the condition it now believes best: 850 C, CH4 4.0, O2 2.0, Ar 14.0 mL/min  (unchanged)
+   ADVISOR      advises 850 C, CH4 4.0, O2 2.0, Ar 14.0 mL/min
+                expects 24.5 % (likely 0.0 to 52.8);  measured: 5.83 %   -> best so far 20.88 % (99 %)
+   RULE OF THUMB  selectivity is poor at the best run, so more argon: 750 C, CH4 3.0, O2 1.5, Ar 10.5 mL/min
+                measured: 9.30 %   -> best so far 16.12 % (77 %)
+--- run 10 --------------------------------------------------------------------------------------------
+   Fed back: run 9 gave 5.83 % (the model had expected 24.54). Fitted again on 9 runs:
+      its miss on the 207 conditions it has not seen: 6.40 -> 4.57 points; fitted activation energy of 'coupling to C2': 255 -> 215 kJ/mol
+      the condition it now believes best: 800 C, CH4 2.0, O2 1.0, Ar 7.0 mL/min  (changed)
+   ADVISOR      advises 800 C, CH4 4.0, O2 2.0, Ar 4.0 mL/min
+                expects 17.9 % (likely 6.7 to 29.1);  measured: 6.27 %   -> best so far 20.88 % (99 %)
+   RULE OF THUMB  selectivity is poor at the best run, so more flow: 750 C, CH4 8.0, O2 4.0, Ar 8.0 mL/min
+                measured: 15.37 %   -> best so far 16.12 % (77 %)
+--- run 11 --------------------------------------------------------------------------------------------
+   Fed back: run 10 gave 6.27 % (the model had expected 17.88). Fitted again on 10 runs:
+      its miss on the 206 conditions it has not seen: 4.57 -> 4.92 points; fitted activation energy of 'methane to CO': 317 -> 345 kJ/mol
+      the condition it now believes best: 800 C, CH4 4.0, O2 2.0, Ar 14.0 mL/min  (changed)
+   ADVISOR      advises 775 C, CH4 4.0, O2 2.0, Ar 14.0 mL/min
+                expects 17.8 % (likely 8.5 to 27.1);  measured: 15.55 %   -> best so far 20.88 % (99 %)
+   RULE OF THUMB  selectivity is poor at the best run, so cooler: 700 C, CH4 6.0, O2 3.0, Ar 6.0 mL/min
+                measured: 3.90 %   -> best so far 16.12 % (77 %)
+--- run 12 --------------------------------------------------------------------------------------------
+   Fed back: run 11 gave 15.55 % (the model had expected 17.83). Fitted again on 11 runs:
+      its miss on the 205 conditions it has not seen: 4.92 -> 4.76 points; fitted activation energy of 'CO to CO2': -25 -> -59 kJ/mol
+      the condition it now believes best: 800 C, CH4 4.0, O2 2.0, Ar 14.0 mL/min  (unchanged)
+   ADVISOR      advises 750 C, CH4 4.0, O2 2.0, Ar 14.0 mL/min
+                expects 11.3 % (likely 3.7 to 18.9);  measured: 7.65 %   -> best so far 20.88 % (99 %)
+   RULE OF THUMB  every rule has been tried from the best run: try something: 700 C, CH4 3.0, O2 1.5, Ar 10.5 mL/min
+                measured: 1.21 %   -> best so far 16.12 % (77 %)
+
+========================================================================================================
+After 12 runs (7 chosen): the advisor (v5) found 20.88 % = 99 % of the best there is; the rule of thumb 16.12 % = 77 %.
+One campaign is an illustration. The comparison over 10 catalysts x 3 starts is in validation/results/ocm_replay/summary.md.
+Figure: validation/results/demo_feedback_loop/campaign.png

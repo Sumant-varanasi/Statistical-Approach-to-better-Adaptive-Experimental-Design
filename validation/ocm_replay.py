@@ -126,14 +126,16 @@ def r2(meas, pred):
     return float(1 - np.sum((meas - pred) ** 2) / np.sum((meas - np.mean(meas)) ** 2))
 
 
-def fit_quality(g, seed=0):
-    """Fit the four-reaction scheme to half of a catalyst's 216 runs and predict the other half."""
+def fit_quality(g, seed=0, points=False, halves_only=False):
+    """Fit the four-reaction scheme to half of a catalyst's 216 runs and predict the other half.
+    points=True: the measured and predicted yields (C2, CO, CO2) of the tested runs are kept as well.
+    halves_only=True: only the fit on one half tested on the other (half the time)."""
     S = ocm_system()
     rng = np.random.default_rng(seed)
     idx = rng.permutation(216)
     tr, te = idx[:108], idx[108:]
     out = {}
-    for label, fit_on, test_on in (("all 216 runs fitted", idx, idx), ("fitted on 108, tested on the other 108", tr, te)):
+    for label, fit_on, test_on in (("all 216 runs fitted", idx, idx), ("fitted on 108, tested on the other 108", tr, te))[int(halves_only):]:
         kf = KineticFit(S, seed=seed).fit(g["phys"][fit_on], g["gc"][fit_on], hours=np.ones(len(fit_on)))
         F, F0 = kf.simulate(g["phys"][test_on], kf.theta[None])
         pr = model_yields(S, g["phys"][test_on], F, F0)
@@ -142,6 +144,8 @@ def fit_quality(g, seed=0):
                           rmse_C2=float(np.sqrt(np.mean((me[:, 0] - pr[:, 0]) ** 2))),
                           best_measured=float(me[:, 0].max()), model_at_best=float(pr[int(np.argmax(me[:, 0])), 0]),
                           Ea_kJ=[round(float(v) * 8.314462618 * SY.T_REF / 1000, 0) for v in kf.theta_kin[1::2]])
+        if points:
+            out[label].update(measured=me, predicted=pr, T_C=g["phys"][test_on][:, 4] - 273.15)
     return out
 
 

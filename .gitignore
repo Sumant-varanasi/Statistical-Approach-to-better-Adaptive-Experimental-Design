@@ -10,3 +10,8 @@ demo_log.csv
 
 # public datasets fetched for validation (some may not be redistributed): see validation/fetch_data.py
 validation/data/
+
+# the showcase for a meeting: what it writes, and the zip (it holds data that may not be passed on)
+showcase_output/
+showcase_results.html
+ACOD310-demo.zip

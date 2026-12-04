@@ -1241,6 +1241,25 @@ Options: `--seeds 5` (quicker), `--workers N` (benchmark processes, default
 `cpu_count − 2`), `--budget 30` (longer campaigns; cached separately from the 25-run ones),
 `--skip-live`.
 
+### 4.4 The showcase for a meeting (`showcase.py`)
+
+One menu for a live presentation: `python showcase.py`.
+
+| Key | What it shows | Time |
+|---|---|---|
+| 1 | Starts the web page and opens it, and prints what to click (screening runs, advice, the result back, catalyst health) | seconds |
+| 2 | The three public data sets, and opens the workbook with the rows that were used | seconds |
+| 3 | Does the model fit real measurements? Four simple reactions fitted to 108 of a real catalyst's 216 runs and tested on the other 108; a figure of predicted against measured yields opens | about 30 s |
+| 4 | The feedback loop on real data, run by run, next to the rule of thumb (`validation/demo_feedback_loop.py`), then a figure of that campaign | about 2 min |
+| 4r | The same campaign as recorded earlier (`validation/results/demo_feedback_loop/`) | instant |
+| 5 | The stored results of all checks against real data as one page in the browser (`showcase_results.html`, written from the summaries) | seconds |
+
+`python showcase.py --check` says whether the packages, the data and the results are in place;
+`--all` runs the parts in order. `python make_demo_zip.py` packs the menu, the page, the model, the
+data sets and the stored results into `ACOD310-demo.zip` (2.4 MB, runs on its own after unzipping).
+The zip holds the two methane-coupling files, which may not be passed on, so it is git-ignored:
+show it, do not post it.
+
 ---
 
 ## 5. How the advisor is built (`smart/`)
@@ -1641,6 +1660,7 @@ profit objective and 20 seeds.
 | `reactor_ui.py`, `ui/` (`index.html`, `app.css`, `app.js`) | v4, v7 | the web interface (v7: reaction finder, v7 advisor, trade-off panel, mechanism builder) |
 | `reactor_advisor.py` | v3/v4, v7 | the command-line advisor (`--advisor v7`) |
 | `khare_demo.py` | v3/v4 | the 4-part demo for the supervisors |
+| `showcase.py`, `make_demo_zip.py` | v7+ | the menu for a meeting (the page, the fit on real data, the live loop against the rule of thumb, the stored results) and the zip that carries it (section 4.4) |
 | `test_smart.py`, `test_reactor_ui.py` | v3–v7 | 132 + 59 checks |
 | `test_discovery.py`, `test_pareto.py` | v7 | 81 + 58 checks |
 | `presentation/` | | mid-term deck (17 October 2026, speaker script in the notes) and `midterm_script.md` with timings and prepared answers |
