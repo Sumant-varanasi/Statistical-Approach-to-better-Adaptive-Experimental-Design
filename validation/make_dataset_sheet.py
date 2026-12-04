@@ -285,6 +285,24 @@ def results_rows():
         out.append(("Would the advisor have found the best conditions of a real reactor sooner?", "Methane coupling grid (Nguyen et al. 2020)", "\n".join(txt), verdict))
     else:
         out.append(("Would the advisor have found the best conditions of a real reactor sooner?", "Methane coupling grid (Nguyen et al. 2020)", "Not run yet: python validation/ocm_replay.py", "-"))
+    mr = read_json("methanol_replay", "summary.json")
+    if o and "rules" in o["methods"] and mr and "rules" in mr["methods"]:
+        m_, q2 = o["methods"], mr["methods"]
+        t = ["The same loop (5 measured runs in, advice, the measured yield back, next advice) against a rule-of-thumb routine written for each "
+             "chemistry, and with the advisor's feedback switched off after the 5 first runs. Best yield found, share of the best there is:",
+             f"- methane coupling, after {o['budget']} runs: advisor (v7) {m_['advisor_v7']['at_end']:.0f} %, advisor (v5) {m_['advisor']['at_end']:.0f} %, "
+             f"v5 with the feedback off {m_['advisor_frozen']['at_end']:.0f} %, rule of thumb {m_['rules']['at_end']:.0f} %, one knob at a time {m_['ofat']['at_end']:.0f} %, "
+             f"random {m_['random']['at_end']:.0f} %.",
+             f"- methanol, after {mr['budget']} runs: advisor {q2['advisor']['at_end']:.0f} %, with the feedback off {q2['advisor_frozen']['at_end']:.0f} %, "
+             f"rule of thumb {q2['rules']['at_end']:.0f} %, random {q2['random']['at_end']:.0f} %."]
+        if "learning" in m_.get("advisor_log", {}):
+            L1, L2 = m_["advisor_log"]["learning"], q2["advisor_log"]["learning"]
+            t.append(f"- the model's typical miss on the conditions it has not seen falls from {L1['rmse_unseen'][0]:.1f} to {L1['rmse_unseen'][-1]:.1f} points "
+                     f"(methane coupling) and from {L2['rmse_unseen'][0]:.1f} to {L2['rmse_unseen'][-1]:.1f} points (methanol) as results are fed back.")
+        out.append(("Does the advisor beat a rule of thumb, and does it learn from what it is told?", "Methane coupling grid and methanol runs", "\n".join(t),
+                    "Good, with one caveat: the page's advisor (v7) is ahead of the rule of thumb on methane coupling (better in 20 of 30 campaigns, worse in 8) "
+                    "and the advisor on methanol (10 of 10); the older v5's lead on methane coupling is too small to be sure of. With the feedback switched "
+                    "off the advisor does worse, and its model of the unseen conditions improves run by run: it learns."))
     q = read_json("ocm_replay", "fit_quality.json")
     if q:
         t = []

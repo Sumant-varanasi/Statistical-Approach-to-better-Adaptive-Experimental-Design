@@ -35,6 +35,8 @@ python validation/fetch_data.py        # four small downloads into validation/da
 | `methanol_replay.py` | The advisor replayed on the same methanol runs: 5 first runs at low pressure, then 10 chosen | about 10 min on 10 cores |
 | `ageing_kaps.py` | Does the twin's ageing law describe a real catalyst? (first law: no; with the order of the ageing fitted: yes) | seconds |
 | `ocm_replay.py --methods advisor,advisor_v6,advisor_v7,physics_only,gp_ei,ofat,random` | Which version of the advisor is steadiest on real data? | about 1 h on 16 cores |
+| `demo_feedback_loop.py` (`--pause` for a live demo) | The feedback loop run by run on one catalyst: 5 runs in, advice, the measured yield back, next advice; next to a rule-of-thumb routine | about 2 min |
+| `ocm_replay.py --methods ...,rules,advisor_frozen,advisor_log` and `methanol_replay.py` | The advisor against a rule of thumb; the same advisor with its feedback switched off; how its model improves run by run | 30 and 10 min |
 | `make_tested_data_sheet.py` | Writes the rows that were used into one workbook, `validation/data/tested_datasets.xlsx` (not in git) | seconds |
 | `make_figures.py` | Draws `figures/validation_*.png` from the results | seconds |
 

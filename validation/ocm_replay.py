@@ -174,7 +174,25 @@ def allowed(g, used):
     return np.nonzero(ok)[0]
 
 
-def run_advisor(g, start, budget, seed, correction="gp", residual_gp=True):
+def what_it_knows(adv, g, used):
+    """How good the advisor's model is right now, on the conditions it has NOT been given: the typical miss
+    of its predicted C2 yield (points) over all of them, and the activation energies it currently holds."""
+    rest = np.setdiff1d(np.arange(len(g["y"])), used)
+    mu = adv.predict(g["X"][rest])[0]
+    err = mu - g["y"][rest]
+    return dict(rmse_unseen=float(np.sqrt(np.mean(err ** 2))), r2_unseen=float(1 - np.sum(err ** 2) / np.sum((g["y"][rest] - g["y"][rest].mean()) ** 2)),
+                Ea_kJ=[float(v) * 8.314462618 * SY.T_REF / 1000 for v in adv.kin.theta_kin[1::2]],
+                best_guess=int(np.argmax(adv.predict(g["X"])[0])))
+
+
+def run_advisor(g, start, budget, seed, correction="gp", residual_gp=True, frozen=False, log=None, on_step=None):
+    """One replayed campaign of the advisor.  After every run the measured result of the condition it was given is
+    added to its log and the whole model is fitted again (SmartAdvisor.update) before the next advice.
+    frozen=True: the same advisor with that feedback switched off after the first runs: it keeps advising from
+    what the first runs taught it and never sees another result.
+    log: a list that receives, per step, what the advisor predicted for the run it was about to be given, what
+    was measured, and how good its model was on everything it had not seen (what_it_knows).
+    on_step(step dict, advisor): called after every step (the demo prints from it)."""
     S = ocm_system()
     adv = SmartAdvisor(S, wcat=1.0, seed=seed, fixed={0: 0.0}, remaining=budget - len(start), correction=correction,
                        residual_gp=residual_gp)
@@ -182,10 +200,81 @@ def run_advisor(g, start, budget, seed, correction="gp", residual_gp=True):
     used = list(start)
     while len(used) < budget:
         adv.remaining = budget - len(used)
-        adv.update(g["X"][used], g["gc"][used], g["y"][used], hours=np.ones(len(used)))
-        x, _ = adv.suggest(g["X"][used[-1]], rng)
+        if not (frozen and adv.n):                             # the feedback: every result so far goes back into the model
+            adv.update(g["X"][used], g["gc"][used], g["y"][used], hours=np.ones(len(used)))
+        x, info = adv.suggest(g["X"][used[-1]], rng)
         cand = allowed(g, used)
-        used.append(int(cand[np.argmin(np.sum((g["X"][cand] - x) ** 2, 1))]))
+        j = int(cand[np.argmin(np.sum((g["X"][cand] - x) ** 2, 1))])
+        if log is not None or on_step is not None:
+            mu, sd = adv.predict(g["X"][[j]])
+            step = dict(run=len(used) + 1, condition=j, predicted=float(mu[0]), predicted_sd=float(sd[0]), measured=float(g["y"][j]),
+                        **what_it_knows(adv, g, used))
+            if log is not None:
+                log.append(step)
+            if on_step is not None:
+                on_step(step, adv)
+        used.append(j)
+    return used
+
+
+RULES = dict(conversion=[("T", +1), ("ratio", -1), ("flow", -1)],                 # hotter; more oxygen; longer contact
+             selectivity=[("ratio", +1), ("Ar", +1), ("flow", +1), ("T", -1)],      # less oxygen; dilute; shorter contact; cooler
+             fine=[("T", +1), ("ratio", -1), ("Ar", +1)])
+RULE_WORDS = {("T", 1): "hotter", ("T", -1): "cooler", ("ratio", -1): "more oxygen", ("ratio", 1): "less oxygen", ("flow", -1): "less flow",
+              ("flow", 1): "more flow", ("Ar", 1): "more argon"}
+X_LOW, S_LOW = 0.20, 0.50
+
+
+def run_rules(g, start, budget, seed, on_step=None):
+    """A scripted rules-of-thumb routine for this chemistry (a fixed script, not a person), built like the project's
+    rules-of-thumb policy (smart.advisor.ChemistPolicy): read the methane conversion and the C2 selectivity of the
+    best run so far off the GC and apply the textbook rule for oxidative coupling,
+        conversion poor (< 20 %):    hotter; then more oxygen (a lower CH4/O2); then less flow (longer contact)
+        selectivity poor (< 50 %):   less oxygen; then more argon; then more flow; then cooler
+        both fine:                   hotter; then more oxygen; then more argon
+    one grid level at a time.  Momentum: a change that gave a new best is repeated; otherwise back to the best run
+    and the next rule.  A condition is never repeated, the furnace moves one level per run, and when no rule gives
+    a new condition a random allowed one is taken.  The rules were written by us for this chemistry, knowing that
+    dilution and the oxygen ratio matter here: a generous version of the heuristic."""
+    lev, yl = g["lev"], g["yields"]
+    levels = [sorted(set(lev[:, k])) for k in range(4)]
+    col = dict(T=0, flow=1, ratio=2, Ar=3)
+    conv, sel = yl.sum(1) / 100.0, yl[:, 0] / np.maximum(yl.sum(1), 1e-9)
+    rng = np.random.default_rng(seed)
+    used, last, best_seen, k = list(start), None, -1, 0
+
+    def move(i_from, mv):
+        c = col[mv[0]]
+        j = levels[c].index(lev[i_from, c]) + mv[1]
+        if not 0 <= j < len(levels[c]):
+            return None
+        p = lev[i_from].copy()
+        p[c] = levels[c][j]
+        hit = np.nonzero(np.all(np.isclose(lev, p), 1))[0]
+        return int(hit[0]) if len(hit) else None
+
+    while len(used) < budget:
+        ib = used[int(np.argmax(g["y"][used]))]
+        cand, pick, why = set(allowed(g, used).tolist()), None, ""
+        if ib == used[-1] and last is not None and move(used[-1], last) in cand:       # the last change worked: again
+            pick, why = move(used[-1], last), f"that worked, so {RULE_WORDS[last]} again"
+        if pick is None:
+            if ib != best_seen:
+                best_seen, k = ib, 0
+            state = "conversion" if conv[ib] < X_LOW else "selectivity" if sel[ib] < S_LOW else "fine"
+            for _ in range(len(RULES[state])):
+                mv = RULES[state][k % len(RULES[state])]
+                k += 1
+                if move(ib, mv) in cand:
+                    pick, last = move(ib, mv), mv
+                    why = ({"conversion": "conversion is poor", "selectivity": "selectivity is poor", "fine": "both are fine"}[state]
+                           + f" at the best run, so {RULE_WORDS[mv]}")
+                    break
+        if pick is None:
+            pick, last, why = int(rng.choice(sorted(cand))), None, "every rule has been tried from the best run: try something"
+        if on_step is not None:
+            on_step(dict(run=len(used) + 1, condition=pick, measured=float(g["y"][pick]), why=why), None)
+        used.append(pick)
     return used
 
 
@@ -242,10 +331,15 @@ METHODS = dict(advisor=lambda g, s, b, seed: run_advisor(g, s, b, seed),
                advisor_v6=lambda g, s, b, seed: run_advisor(g, s, b, seed, correction="committee"),
                advisor_v7=lambda g, s, b, seed: run_advisor(g, s, b, seed, correction="hybrid"),
                physics_only=lambda g, s, b, seed: run_advisor(g, s, b, seed, residual_gp=False),
-               gp_ei=run_gp_ei, ofat=run_ofat, random=run_random)
+               advisor_frozen=lambda g, s, b, seed: run_advisor(g, s, b, seed, frozen=True),
+               advisor_log=None,                         # the v5 advisor again, with what it knows written down after every run
+               rules=run_rules, gp_ei=run_gp_ei, ofat=run_ofat, random=run_random)
 WORDS = dict(advisor="the advisor (physics + Gaussian-process correction, v5)", advisor_v6="the advisor, v6 committee",
              advisor_v7="the advisor, v7 committee (network taken as given)",
              physics_only="the physics model alone (no correction)",
+             advisor_frozen="the advisor with the feedback switched off after the 5 first runs",
+             advisor_log="the advisor (v5), with its learning written down",
+             rules="rules of thumb for this chemistry (a fixed script)",
              gp_ei="Bayesian optimisation without chemistry (Gaussian process + EI)",
              ofat="one factor at a time (the classical lab routine)", random="random choice")
 
@@ -258,10 +352,14 @@ def job(args):
             return json.load(fh)
     g = load()[name]
     t0 = time.time()
-    used = METHODS[method](g, start_runs(g, seed), budget, seed * 100 + rep)
+    steps = [] if method == "advisor_log" else None
+    used = (run_advisor(g, start_runs(g, seed), budget, seed * 100 + rep, log=steps) if method == "advisor_log"
+            else METHODS[method](g, start_runs(g, seed), budget, seed * 100 + rep))
     y = g["y"][used]
     out = dict(catalyst=name, seed=seed, rep=rep, method=method, used=[int(u) for u in used], y=y.tolist(),
                best_so_far=np.maximum.accumulate(y).tolist(), grid_best=float(g["y"].max()), seconds=time.time() - t0)
+    if steps is not None:
+        out["steps"] = steps
     with open(path, "w") as fh:
         json.dump(out, fh)
     return out
@@ -282,6 +380,13 @@ def summarise(res, budget):
                        runs_to_95=(float(np.mean(got)) if got else None),
                        found_best=int(sum(abs(r["best_so_far"][-1] - r["grid_best"]) < 1e-9 for r in rs)),
                        curve=share.mean(0).round(2).tolist())
+        if m == "advisor_log":                             # what the advisor knew before each chosen run, averaged
+            st = [r["steps"] for r in rs if r.get("steps")]
+            rows[m]["learning"] = dict(
+                run=[s["run"] for s in st[0]],
+                rmse_unseen=np.mean([[s["rmse_unseen"] for s in c] for c in st], 0).round(3).tolist(),
+                r2_unseen=np.mean([[s["r2_unseen"] for s in c] for c in st], 0).round(3).tolist(),
+                miss_next=np.mean([[abs(s["predicted"] - s["measured"]) for s in c] for c in st], 0).round(3).tolist())
     return rows
 
 

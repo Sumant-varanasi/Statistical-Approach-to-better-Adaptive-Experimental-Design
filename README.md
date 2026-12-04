@@ -1072,6 +1072,88 @@ and repair of the reaction network (the other half of v7) was not used here, sin
 the twin's own species table. Thirty campaigns; the difference between v6 and v7 is within what
 they would vary by.
 
+**5. Against a rule of thumb, and does the advisor learn from what it is told?**
+(`validation/demo_feedback_loop.py`, `ocm_replay.py`, `methanol_replay.py`.) The replays above are
+already the loop one would want to demonstrate: 5 measured runs go in, the advisor gives the 6th,
+the yield that was really measured at that condition is looked up and given back, the model is
+fitted again, and it gives the 7th. Two things were added: a rule-of-thumb routine as the baseline
+on both data sets, and the same advisor with that feedback switched off.
+
+*The rule of thumb* is a fixed script built like the project's rules-of-thumb policy (section
+3.11): read conversion and selectivity of the best run so far off the GC, apply the textbook rule,
+repeat a change that worked, otherwise go back to the best run and try the next rule. For methane
+coupling: conversion poor → hotter, then more oxygen, then less flow; selectivity poor → less
+oxygen, then more argon, then more flow, then cooler. For methanol: more pressure, then hotter or
+cooler, then less flow. We wrote both knowing where these chemistries go (dilution and the oxygen
+ratio; pressure and contact time), so they are generous versions of the heuristic.
+
+Methane coupling, 10 catalysts × 3 starts, best C₂ yield found as a share of the best of the 216:
+
+| Method | after 10 runs | after 15 runs | after 20 runs | reached 95 % of the best | found the very best |
+|---|---|---|---|---|---|
+| **the advisor, v7's committee** (the page's default) | 87 % | 91 % | 96 ± 6 % | 22 of 30 | 16 of 30 |
+| the advisor, v5 | 83 % | 91 % | 94 ± 8 % | 17 of 30 | 10 of 30 |
+| the v5 advisor with the feedback switched off after the 5 first runs | 78 % | 79 % | 79 ± 13 % | 4 of 30 | 3 of 30 |
+| rule of thumb written for this chemistry (a fixed script) | 79 % | 85 % | 90 ± 8 % | 9 of 30 | 5 of 30 |
+| one knob at a time (the classical routine) | 82 % | 85 % | 88 ± 5 % | 2 of 30 | 0 of 30 |
+| random choice | 78 % | 84 % | 87 ± 9 % | 51 of 300 | 16 of 300 |
+
+Methanol synthesis, 10 starts, best methanol yield found as a share of the best of the 83:
+
+| Method | after 10 runs | after 15 runs | reached 90 % of the best | found the very best |
+|---|---|---|---|---|
+| **the advisor (v5)** | 90 % | 97 ± 5 % | 9 of 10 | 7 of 10 |
+| the same advisor with the feedback switched off after the 5 first runs | 88 % | 92 ± 8 % | 6 of 10 | 3 of 10 |
+| rule of thumb written for this chemistry (a fixed script) | 42 % | 65 ± 9 % | 0 of 10 | 0 of 10 |
+| random choice | 71 % | 82 ± 13 % | 67 of 200 | 26 of 200 |
+
+![the advisor against a rule of thumb, with and without feedback](figures/validation_vs_rule_of_thumb.png)
+
+- **Against the rule of thumb.** On methane coupling v7's committee ended 6.5 points above the rule of
+  thumb (better in 20 of 30 campaigns, equal in 2, worse in 8; Wilcoxon p = 0.014). The older v5 ended
+  4.2 points above it (better in 17, worse in 10; p = 0.11), a margin that 30 campaigns cannot confirm: the
+  claim holds for the page's default advisor, not for every version. The rule of thumb written for
+  this chemistry is itself a little better than one knob at a time and than Bayesian optimisation
+  without chemistry. On methanol the advisor ended 32 points above the rule of thumb and was better
+  in 10 of 10 starts: the script climbs one step at a time (one pressure level, then one temperature
+  level, then the flow) and has not arrived after 10 chosen runs, where the advisor goes to high
+  pressure and long contact time within a few runs. This table is lopsided, though: 65 of its 83
+  runs are at 50 bar, where all the good yields are, so even random choice lands there (82 %) and
+  beats the step-by-step script. It flatters anything that jumps, which is one reason it is the
+  weaker of the two comparisons.
+- **Does it learn, or just take the number in?** It learns. With the feedback switched off after
+  the 5 first runs the same advisor (v5) ends at 79 % on methane coupling, where with feedback it
+  ends at 94 % (better with feedback in 24 of 30 campaigns, equal in 4, worse in 2; p < 0.001), and at
+  92 % on methanol, where with feedback it ends at 97 % (better in 6 of 10, worse in 3: there the
+  physics and the first five runs already carry most of it). And the model itself gets better at
+  conditions it has never been given: its typical miss of the yield over all unseen conditions
+  falls from 15.7 to 3.4 points on methane coupling and from 4.7 to 2.9 points on methanol as the
+  results come back. On methane coupling its picture of the whole table stays rough even at the end
+  (R² on the unseen conditions 0.33; on methanol 0.68): good enough to steer by, not a model to
+  quote numbers from.
+- **What the feedback changes inside** (`SmartAdvisor.update`, called with every run so far):
+  the rate constants and activation energies of every reaction are fitted again to all outlet
+  compositions (least squares with wide priors, started from the previous fit); the handful of
+  plausible chemistries used for planning is drawn again from the new fit; the correction (v5 a
+  Gaussian process, v6 and v7 a committee) is fitted again to what the reactions still get wrong,
+  and the say of each committee member is set again from how well it predicts runs held out; the
+  width of the error bars is set again from the advisor's own past misses; v7 also checks its
+  reactions. Nothing is kept from one call to the next except a starting point for the fit: the
+  run log is the memory, and the model is whatever best explains all of it.
+- **What it needs as feedback.** The outlet composition from the GC, not the yield alone: one
+  number per run could only feed the correction, the composition also tells every reaction apart.
+  For these data sets the composition is rebuilt from the reported yields.
+
+**Which data set for the demo.** The methane-coupling grid. It is a full table (6 × 3 × 4 × 3
+conditions for every catalyst), so whatever is advised has a measured answer close by, and a
+rule of thumb that moves one knob one level is well defined on it; it has the advisor's own four
+knobs; and it has ten catalysts to repeat on, so the comparison is 30 campaigns and not one. The
+methanol set is where the advisor scores highest (97 %) and it may be shared freely (CC BY 4.0),
+but its 83 runs are scattered and lopsided (65 of them at one pressure), so advice is moved to the
+nearest run that happens to exist and random choice already does well, and it is one catalyst. Use the first for the live demo and the second as the second example. The limits stand:
+`python validation/demo_feedback_loop.py --pause` walks through one campaign run by run; one
+campaign is an illustration, the tables are the evidence, and both come from one study each.
+
 ## 4. Using the advisor
 
 ### 4.1 The web interface (`reactor_ui.py`)

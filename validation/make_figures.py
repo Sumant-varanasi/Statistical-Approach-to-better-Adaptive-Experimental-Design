@@ -8,6 +8,8 @@ Figures of the checks against real data, from validation/results/*/summary.json:
   validation_ageing.png            a real catalyst's activity and three ageing laws fitted to its first 30 days
   validation_three_datasets.png    the three real data sets side by side: runs against best yield found for the two
                                    that are optimisation tests, days against activity for the ageing record
+  validation_vs_rule_of_thumb.png  the advisor against a rule-of-thumb routine on both optimisation data sets, the
+                                   same advisor with its feedback switched off, and how its model improves run by run
 """
 import os
 import sys
@@ -233,9 +235,57 @@ def three():
     print("wrote validation_three_datasets.png", "| advisor passes 90 % at run", r1, "(methane coupling),", r2, "(methanol)")
 
 
+def vs_rules():
+    o, m = read("ocm_replay", "summary.json"), read("methanol_replay", "summary.json")
+    if not (o and m and "rules" in o["methods"] and "rules" in m["methods"] and "advisor_log" in o["methods"]):
+        return print("the rule-of-thumb figure needs the replays with the methods rules, advisor_frozen and advisor_log")
+    col = dict(advisor=C[0], advisor_v7=C[0], advisor_frozen=C[2], rules=C[1], ofat=C[3], random=C[4])
+    fig, axs = plt.subplots(1, 3, figsize=(16.4, 5.0), gridspec_kw=dict(width_ratios=[1.15, 1.15, 0.9]))
+    v7 = "advisor_v7" in o["methods"]
+    hero = "advisor_v7" if v7 else "advisor"
+    r1 = _replay_panel(axs[0], o, [k for k in ("advisor_v7", "advisor", "advisor_frozen", "rules", "ofat", "random") if k in o["methods"]],
+                       dict(advisor_v7="our advisor (v7, the page's)", advisor="our advisor (v5)", advisor_frozen="v5, feedback switched off",
+                            rules="rule of thumb for this chemistry", ofat="one knob at a time", random="random choice"), col, 5,
+                       hero=hero, dashed=("advisor",) if v7 else ())
+    rr = o["methods"]["rules"]["curve"]
+    axs[0].set_ylabel("best yield found so far, % of the best there is")
+    axs[0].set_title(f"1. Methane coupling: {len(o['catalysts'])} catalysts x {o['seeds']} starts, 216 measured conditions\n"
+                     f"after {o['budget']} runs: advisor {o['methods'][hero]['curve'][-1]:.0f} %, rule of thumb {rr[-1]:.0f} %", loc="left", fontsize=10, color=INK)
+    r2 = _replay_panel(axs[1], m, [k for k in ("advisor", "advisor_frozen", "rules", "random") if k in m["methods"]],
+                       dict(advisor="our advisor (v5)", advisor_frozen="v5, feedback switched off", rules="rule of thumb for this chemistry",
+                            random="random choice"), col, 5)
+    axs[1].set_title(f"2. Methanol synthesis: {m['pool']} measured runs, {m['seeds']} starts\n"
+                     f"after {m['budget']} runs: advisor {m['methods']['advisor']['curve'][-1]:.0f} %, rule of thumb {m['methods']['rules']['curve'][-1]:.0f} %",
+                     loc="left", fontsize=10, color=INK)
+    for ax in axs[:2]:
+        ax.text(3, ax.get_ylim()[0] + 0.03 * (ax.get_ylim()[1] - ax.get_ylim()[0]), "5 first runs", ha="center", color=INK2, fontsize=8.5)
+        ax.text(ax.get_xlim()[1], 90.8, "90 %", ha="right", color=INK2, fontsize=8.5)
+    # ---- 3. does it learn?  the model's miss on the conditions it has NOT been given, before each chosen run
+    ax = axs[2]
+    for s_, name, c, mk in ((o, "methane coupling", C[0], "o"), (m, "methanol synthesis", C[3], "s")):
+        L = s_["methods"]["advisor_log"]["learning"]
+        x = np.array(L["run"]) - 1                       # runs the model has been given when it makes this prediction
+        ax.plot(x, L["rmse_unseen"], color=c, lw=2, marker=mk, ms=4, mec=SURFACE, mew=0.8)
+        up = name == "methane coupling"                  # the two line ends are close: one label above its line, one below
+        ax.text(x[-1] + 0.4, L["rmse_unseen"][-1] + (1.5 if up else -1.3), f"{name}\n{L['rmse_unseen'][0]:.1f} -> {L['rmse_unseen'][-1]:.1f} points",
+                color=INK, va="center", fontsize=8.5)
+    ax.set_xlim(4.5, max(o["budget"], m["budget"]) + 9)
+    ax.set_ylim(0, None)
+    ax.set_xticks([5, 10, 15, 20][: 4 if o["budget"] >= 20 else 3])
+    ax.set_xlabel("runs the model has been given")
+    ax.set_ylabel("typical miss of its predicted yield\non the conditions it has not seen, points")
+    ax.grid(axis="x", visible=False)
+    ax.set_title("3. Does it learn from the feedback?\nits picture of the unseen conditions, run by run", loc="left", fontsize=10, color=INK)
+    fig.tight_layout(w_pad=2.0)
+    fig.savefig(os.path.join(FIG, "validation_vs_rule_of_thumb.png"), dpi=170)
+    plt.close(fig)
+    print("wrote validation_vs_rule_of_thumb.png")
+
+
 if __name__ == "__main__":
     os.makedirs(FIG, exist_ok=True)
     ocm()
     methanol()
     ageing()
     three()
+    vs_rules()
