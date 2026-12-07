@@ -1385,7 +1385,7 @@ function rxRender() {
       el("summary", {}, "Numbers and rate law"),
       el("p", { class: "mono src" }, b.rate_law),
       b.runs ? el("div", { class: "rx-nums" },
-        num("k", "Speed: k at 300 °C", "per g", b.k ?? b.k_used, ""),
+        num("k", `Speed: k at ${S.meta.t_ref_C ?? 300} °C`, "per g", b.k ?? b.k_used, ""),
         num("Ea", "Activation energy", "kJ/mol", b.Ea ?? b.Ea_used, ""),
         num("dH", "Heat of reaction", "kJ/mol", b.dH_kJ, "", !b.thermo_free)) : null,
       b.runs ? el("p", { class: "hint" }, "Placeholders: they are the hidden truth of the virtual reactor, never told to the advisor. "

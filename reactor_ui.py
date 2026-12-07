@@ -3,6 +3,7 @@ REACTOR ADVISOR - the web interface.
 
     python reactor_ui.py                      # opens http://localhost:8765 in your browser
     python reactor_ui.py --port 9000 --no-browser
+    python reactor_ui.py --rig ocm            # the ranges of a methane-coupling rig (700-900 C) instead of the twin's
 
 Everything the command-line tool (reactor_advisor.py) does, in a page a chemist can use
 without a terminal: set up the campaign (chemistry, catalyst, step limits, safety ranges,
@@ -36,6 +37,23 @@ import numpy as np
 
 warnings.filterwarnings("ignore")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import smart.systems as _SY
+
+# The operating box of the twin (177-577 C) is a placeholder.  A real rig with other ranges is named with
+# --rig (or the environment variable ACOD_RIG); its box is set here, BEFORE the advisor is imported, the
+# same way the scripts in validation/ do it.  Nothing in smart/ changes.
+RIGS = {
+    "ocm": dict(label="methane coupling rig, 700-900 °C", t_ref=1073.15,
+                low=[1.0, 1.0, 1.0, 1.5, 950.0], high=[10.0, 100.0, 50.0, 50.0, 1200.0],   # P bar, A, B, inert mL/min, T K
+                max_step=[1.0, 20.0, 10.0, 20.0, 50.0], min_total_flow=8.0, wcat=0.05),
+}
+RIG = os.environ.get("ACOD_RIG") or (sys.argv[sys.argv.index("--rig") + 1] if "--rig" in sys.argv[:-1] else None)
+if RIG:
+    if RIG not in RIGS:
+        raise SystemExit(f"unknown rig '{RIG}'. Known: " + ", ".join(RIGS))
+    _r = RIGS[RIG]
+    _SY.T_REF, _SY.MIN_TOTAL_FLOW, _SY.WCAT = _r["t_ref"], _r["min_total_flow"], _r["wcat"]
+    _SY.LOW[:], _SY.HIGH[:], _SY.MAX_STEP[:] = _r["low"], _r["high"], _r["max_step"]
 from smart.systems import (SYSTEMS, LOW, HIGH, MAX_STEP, MIN_TOTAL_FLOW, WCAT, A_SPEC, R, T_REF, DIM,
                            unscale, scale, physical, feasible, base_case, screening_runs, theta_to_physical)
 from smart.advisor import SmartAdvisor, VirtualReactor, profit_from_gc, kpis_from_gc, dT_ad_from_gc, step_box
@@ -225,6 +243,7 @@ class Campaign:
                           deactivation=self.deactivation, deact_order=self.deact_order, version=self.version),
             meta=dict(knobs=KNOB_KEYS, names=KNOB_NAMES, units=KNOB_UNITS, dec=KNOB_DEC,
                       box_lo=[LOW[0], LOW[1], LOW[2], LOW[3], rnd(C(LOW[4]), 2)], box_hi=[HIGH[0], HIGH[1], HIGH[2], HIGH[3], rnd(C(HIGH[4]), 2)],
+                      rig=(RIGS[RIG]["label"] if RIG else None), t_ref_C=rnd(C(T_REF), 0),
                       min_total_flow=MIN_TOTAL_FLOW, species=self.species(), reactions=REACTIONS, cards=self.cards(),
                       network=self.network, description=self._base().description,
                       lumped=(self.custom["lumped"] if self.system == "custom" else []),
@@ -2000,6 +2019,7 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--rig", choices=sorted(RIGS), help="use the operating ranges of this real rig instead of the twin's")
     a = ap.parse_args()
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     url = f"http://{a.host}:{a.port}/"
