@@ -40,7 +40,7 @@ THE MENU
   1   The web page: the advisor on the virtual reactor (opens in the browser; what to click is printed)
   2   The real data we tested on (three public data sets) and the workbook with the rows that were used
   3   Does our model fit real measurements?  Four simple reactions fitted to half of a real catalyst's
-      216 runs and tested on the other half (about half a minute; a figure opens)
+      216 runs and tested on the other half (about a minute; a figure opens)
   4   Live: the advisor against a rule of thumb on real data, run by run (about 2 minutes).  5 measured
       runs in, advice for the 6th, the measured yield back, advice for the 7th ...
   4r  The same campaign as recorded earlier (instant)

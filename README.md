@@ -1249,7 +1249,7 @@ One menu for a live presentation: `python showcase.py`.
 |---|---|---|
 | 1 | Starts the web page and opens it, and prints what to click (screening runs, advice, the result back, catalyst health) | seconds |
 | 2 | The three public data sets, and opens the workbook with the rows that were used | seconds |
-| 3 | Does the model fit real measurements? Four simple reactions fitted to 108 of a real catalyst's 216 runs and tested on the other 108; a figure of predicted against measured yields opens | about 30 s |
+| 3 | Does the model fit real measurements? Four simple reactions fitted to 108 of a real catalyst's 216 runs and tested on the other 108; a figure of predicted against measured yields opens | about a minute |
 | 4 | The feedback loop on real data, run by run, next to the rule of thumb (`validation/demo_feedback_loop.py`), then a figure of that campaign | about 2 min |
 | 4r | The same campaign as recorded earlier (`validation/results/demo_feedback_loop/`) | instant |
 | 5 | The stored results of all checks against real data as one page in the browser (`showcase_results.html`, written from the summaries) | seconds |

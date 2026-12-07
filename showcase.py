@@ -9,7 +9,7 @@ THE SHOWCASE - everything for a meeting, from one menu.
   1  ui        The web page: starts reactor_ui.py and opens it (the advisor on the virtual reactor).
   2  data      The three public data sets the model was tested on, and the workbook with the rows used.
   3  fit       Does our model fit real measurements?  Four simple reactions fitted to half of a real
-               catalyst's 216 runs and tested on the other half (about half a minute); a figure opens.
+               catalyst's 216 runs and tested on the other half (about a minute); a figure opens.
   4  live      The feedback loop on real data, run by run: 5 measured runs in, advice for the 6th, the
                measured yield back, advice for the 7th ... next to a rule-of-thumb routine (about 2 min).
      recorded  The same campaign as recorded earlier (instant: for when there is no time or no Python).
@@ -445,7 +445,7 @@ STEPS = dict(ui=step_ui, data=step_data, fit=step_fit, live=step_live, recorded=
 MENU = """
    1  The web page (the advisor on the virtual reactor)
    2  The real data we tested on
-   3  Does our model fit real measurements?            (about half a minute)
+   3  Does our model fit real measurements?            (about a minute)
    4  Live: advisor vs rule of thumb, run by run       (about 2 minutes; Enter between the runs)
    4r The same campaign as recorded earlier            (instant)
    5  The full comparison: tables and figures          (one page in the browser)
