@@ -207,7 +207,7 @@ def scaling():
     t = d["table"]
     n = np.array([r["n"] for r in t])
     fit, miss = np.array([r["time_fit"] for r in t]), np.array([r["miss_rel_pct"] for r in t])
-    w, h = 232, 84
+    w, h = 216, 84
     fig, (ax, bx) = plt.subplots(1, 2, figsize=(w * MM, h * MM))
     ax.plot(n, fit, color=BLUE, lw=5, marker="o", ms=11, mec="white", mew=1.5)
     ax.set_xscale("log", base=2)

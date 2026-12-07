@@ -96,7 +96,14 @@ h2 .n { background: var(--brand); color: #fff; border-radius: 50%; width: 15.5mm
 .fig { margin-top: 2mm }
 .shot { border: 0.5mm solid var(--line); border-radius: 3mm; overflow: hidden; box-shadow: 0 1.2mm 4mm rgba(15, 37, 64, 0.12) }
 .shot img { display: block; width: 100% }
-.shot.crop img { height: 108mm; object-fit: cover; object-position: top left }
+.built { display: grid; grid-template-columns: 1fr 128mm; gap: 8mm; align-items: start }
+.anal { display: grid; grid-template-columns: 216mm 1fr; gap: 8mm; align-items: start }
+table.caps { border-collapse: collapse; width: 100%; margin-top: 3mm; font-size: 19.5pt; line-height: 1.22 }
+table.caps th { text-align: left; font-size: 16pt; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink2); padding: 0 3mm 1.5mm 0; border-bottom: 0.5mm solid var(--line) }
+table.caps td { padding: 1.9mm 3mm 1.9mm 0; border-bottom: 0.3mm solid var(--line); vertical-align: top }
+table.caps td:first-child { font-weight: 600; width: 47% }
+.cap { font-size: 18pt; color: var(--ink2); margin-top: 2.5mm; line-height: 1.25 }
+.shot.crop img { height: 104mm; object-fit: cover; object-position: top left }
 .tool { display: grid; grid-template-columns: 236mm 1fr; gap: 9mm; align-items: start }
 ul.plain { margin: 0; padding-left: 7mm; font-size: 22.5pt; line-height: 1.28 }
 ul.plain li { margin: 0 0 2.2mm }
@@ -226,31 +233,44 @@ footer b { color: var(--ink) }
   </section>
 </div>
 
-<!-- ============================================================ the tool, analysis, limits -->
-<div class="row" style="grid-template-columns: 300mm 1fr 222mm">
+<!-- ============================================================ what was built, analysis and limits -->
+<div class="row" style="grid-template-columns: 1fr 392mm">
   <section class="card">
-    <h2><span class="n">8</span>The tool: a web page</h2>
-    <div class="shot crop"><img src="fig/ui_advice.png" alt="The advice card of the web page: the next run, the expected profit and the reasons"></div>
-    <ul class="plain" style="margin-top: 4mm">
-      <li>Type in or import the GC readings; get <b>the next run with the reasons</b> and its likely range.</li>
-      <li>See what it learned, and <b>when a change of catalyst pays</b>.</li>
-      <li>Build your own reaction from blocks. About 500 automated checks.</li>
-    </ul>
+    <h2><span class="n">8</span>What we built, and what it can do</h2>
+    <div class="built">
+      <div>
+        <p class="small">The product is the engine: a <b style="color: var(--ink)">digital twin</b> of the bed and an <b style="color: var(--ink)">advisor</b> that learns from every run, as a Python library. It is used from code, from a command line, or from a web page.</p>
+        <table class="caps">
+          <tr><th>It can</th><th>Shown by</th></tr>
+          <tr><td>advise the next run under a real rig's rules</td><td>96 % and 97 % of the best yield on real data <sup>[1, 2]</sup></td></tr>
+          <tr><td>repair its own reaction network</td><td>missing reaction put back in 10 of 10 campaigns</td></tr>
+          <tr><td>find the reactions from GC readings alone</td><td>4 of 8 test cases exact; noisy cases gain a step</td></tr>
+          <tr><td>use the heat of reaction and equilibrium</td><td>hot runs predicted from cold ones, R² 0.67–0.89 <sup>[2]</sup></td></tr>
+          <tr><td>follow catalyst ageing, say when to reload</td><td>30 % activity forecast for day 87, measured day 86 <sup>[3]</sup></td></tr>
+          <tr><td>take any reaction built from blocks, and compare rate laws</td><td>mass balance and Hess&#39;s law checked; 6 rate-law types</td></tr>
+          <tr><td>be trusted to keep working</td><td>about 500 automated checks</td></tr>
+        </table>
+      </div>
+      <div>
+        <div class="shot crop"><img src="fig/ui_advice.png" alt="The advice card of the web page: the next run, the expected profit and the reasons"></div>
+        <p class="cap">One way to use it: the web page gives the next run with its reasons.</p>
+      </div>
+    </div>
   </section>
   <section class="card">
-    <h2><span class="n">9</span>Analysis: bigger networks</h2>
-    <p class="small">A chain such as CO<sub>2</sub> to C<sub>1</sub>, C<sub>2</sub>, C<sub>3</sub>&nbsp;…: each carbon number adds a species and a reaction, and the bed equations are solved again for every guess. Rates fitted to 15 noisy virtual runs, 200 unseen settings predicted, 6 repeats.</p>
-    <div class="fig"><img src="fig/scaling.svg" alt="Computing time and prediction error against the number of reactions in the network"></div>
-    <div class="take"><b>Time is the limit, not noise.</b> One fit takes 58 times longer at 16 reactions (it grows with the square), and each advice needs several. The products the GC sees stay within 1&nbsp;%, but 3 in 4 fall below what it can detect.</div>
-  </section>
-  <section class="card">
-    <h2><span class="n">10</span>Limits, next steps</h2>
-    <ul class="plain tight">
-      <li>The twin's kinetics and prices are <b>placeholders</b> until we have real ones and a GC log from our reactor.</li>
-      <li>The real-data test replays published tables: a first check, not a benchmark. The rules of thumb are our own scripts.</li>
-      <li><b>Next, for big networks:</b> a neural network trained on the twin's solutions for one catalyst replaces the slow equations. For a new material with the same reactions, it starts from that network and learns only the difference from a few runs. Test case: CO<sub>2</sub> to C<sub>1</sub>, C<sub>2</sub>, C<sub>3</sub>&nbsp;… products.</li>
-      <li><b>Next:</b> the advisor on the Micromeritics reactor itself.</li>
-    </ul>
+    <h2><span class="n">9</span>Analysis and limits: bigger networks, next steps</h2>
+    <div class="anal">
+      <div>
+        <p class="small">A chain such as CO<sub>2</sub> to C<sub>1</sub>, C<sub>2</sub>, C<sub>3</sub>&nbsp;…: each carbon number adds a species and a reaction. Rates fitted to 15 noisy virtual runs, 200 unseen settings predicted.</p>
+        <div class="fig"><img src="fig/scaling.svg" alt="Computing time and prediction error against the number of reactions in the network"></div>
+        <div class="take"><b>Time is the limit, not noise.</b> One fit takes 58 times longer at 16 reactions, and 3 in 4 products fall below what the GC detects.</div>
+      </div>
+      <ul class="plain tight">
+        <li><b>Limits.</b> The twin's kinetics and prices are placeholders until we have a GC log from our reactor. The real-data test replays published tables; the rules of thumb are our own scripts.</li>
+        <li><b>Next, for big networks:</b> a neural network trained on the twin's solutions for one catalyst replaces the slow equations. For a new material with the same reactions it learns only the difference, from a few runs.</li>
+        <li><b>Next:</b> the advisor on the Micromeritics reactor itself.</li>
+      </ul>
+    </div>
   </section>
 </div>
 
