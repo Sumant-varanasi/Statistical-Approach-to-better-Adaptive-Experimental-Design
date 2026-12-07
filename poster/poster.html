@@ -96,6 +96,7 @@ h2 .n { background: var(--brand); color: #fff; border-radius: 50%; width: 15.5mm
 .fig { margin-top: 2mm }
 .shot { border: 0.5mm solid var(--line); border-radius: 3mm; overflow: hidden; box-shadow: 0 1.2mm 4mm rgba(15, 37, 64, 0.12) }
 .shot img { display: block; width: 100% }
+.shot.crop img { height: 108mm; object-fit: cover; object-position: top left }
 .tool { display: grid; grid-template-columns: 236mm 1fr; gap: 9mm; align-items: start }
 ul.plain { margin: 0; padding-left: 7mm; font-size: 22.5pt; line-height: 1.28 }
 ul.plain li { margin: 0 0 2.2mm }
@@ -106,7 +107,11 @@ ul.plain li { margin: 0 0 2.2mm }
 h4 { font-size: 23pt; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink2); margin: 5mm 0 2mm }
 
 /* ---------------------------------------------------------------- footer */
-footer { flex: none; display: flex; justify-content: space-between; align-items: center; padding: 4.5mm 24mm 6.5mm; font-size: 19.5pt; color: var(--ink2) }
+footer { flex: none; padding: 3.5mm 24mm 5.5mm; font-size: 19.5pt; color: var(--ink2) }
+.fline { display: flex; justify-content: space-between; align-items: center }
+.frefs { font-size: 18pt; margin-bottom: 1.6mm }
+ul.plain.tight { font-size: 21pt; line-height: 1.25; padding-left: 6mm }
+ul.plain.tight li { margin-bottom: 2.4mm }
 footer b { color: var(--ink) }
 </style>
 </head>
@@ -221,46 +226,40 @@ footer b { color: var(--ink) }
   </section>
 </div>
 
-<!-- ============================================================ the tool, limits -->
-<div class="row" style="grid-template-columns: 1fr 270mm">
+<!-- ============================================================ the tool, analysis, limits -->
+<div class="row" style="grid-template-columns: 300mm 1fr 222mm">
   <section class="card">
-    <h2><span class="n">8</span>The tool: a web page for the person running the reactor</h2>
-    <div class="tool">
-      <div class="shot"><img src="fig/ui_advice.png" alt="The advice card of the web page: the next run, the expected profit and the reasons"></div>
-      <div>
-        <ul class="plain">
-          <li>Type in or import the GC readings; get <b>the next run with the reasons</b>, the expected profit and its likely range.</li>
-          <li>See what it learned about the chemistry, and <b>when a change of catalyst pays</b>.</li>
-          <li>Build your own reaction from blocks, or compare rate laws in the mechanism builder.</li>
-          <li>Runs on your own computer. About 500 automated checks.</li>
-        </ul>
-        <div class="small" style="margin-top: 4mm"><b style="color: var(--ink)">What the model takes into account</b></div>
-        <div class="chips"><span>mass balance</span><span>rate laws and temperature</span><span>heat of reaction and equilibrium</span><span>temperature rise in the bed</span><span>product blocking</span><span>catalyst ageing</span><span>learning what the physics misses</span><span>checking the reactions</span><span>hidden intermediates</span><span>fixed catalyst and step limits</span><span>profit, not just yield</span><span>product and safety limits</span><span>planning several runs ahead</span><span>honest error bars</span></div>
-      </div>
-    </div>
+    <h2><span class="n">8</span>The tool: a web page</h2>
+    <div class="shot crop"><img src="fig/ui_advice.png" alt="The advice card of the web page: the next run, the expected profit and the reasons"></div>
+    <ul class="plain" style="margin-top: 4mm">
+      <li>Type in or import the GC readings; get <b>the next run with the reasons</b> and its likely range.</li>
+      <li>See what it learned, and <b>when a change of catalyst pays</b>.</li>
+      <li>Build your own reaction from blocks. About 500 automated checks.</li>
+    </ul>
   </section>
   <section class="card">
-    <h2><span class="n">9</span>Limits and next steps</h2>
-    <ul class="plain">
+    <h2><span class="n">9</span>Analysis: bigger networks</h2>
+    <p class="small">A chain such as CO<sub>2</sub> to C<sub>1</sub>, C<sub>2</sub>, C<sub>3</sub>&nbsp;…: each carbon number adds a species and a reaction, and the bed equations are solved again for every guess. Rates fitted to 15 noisy virtual runs, 200 unseen settings predicted, 6 repeats.</p>
+    <div class="fig"><img src="fig/scaling.svg" alt="Computing time and prediction error against the number of reactions in the network"></div>
+    <div class="take"><b>Time is the limit, not noise.</b> One fit takes 58 times longer at 16 reactions (it grows with the square), and each advice needs several. The products the GC sees stay within 1&nbsp;%, but 3 in 4 fall below what it can detect.</div>
+  </section>
+  <section class="card">
+    <h2><span class="n">10</span>Limits, next steps</h2>
+    <ul class="plain tight">
       <li>The twin's kinetics and prices are <b>placeholders</b> until we have real ones and a GC log from our reactor.</li>
-      <li>The real-data test replays published tables. Thirty campaigns on ten similar catalysts is a first check, not a benchmark.</li>
-      <li>The rules of thumb are our own scripts.</li>
+      <li>The real-data test replays published tables: a first check, not a benchmark. The rules of thumb are our own scripts.</li>
+      <li><b>Next, for big networks:</b> a neural network trained on the twin's solutions for one catalyst replaces the slow equations. For a new material with the same reactions, it starts from that network and learns only the difference from a few runs. Test case: CO<sub>2</sub> to C<sub>1</sub>, C<sub>2</sub>, C<sub>3</sub>&nbsp;… products.</li>
       <li><b>Next:</b> the advisor on the Micromeritics reactor itself.</li>
     </ul>
-    <h4>Data</h4>
-    <div class="refs">
-      <p>[1] Nguyen et al., ACS Catal. 2020, 10, 921–932.</p>
-      <p>[2] Slotboom et al., Chem. Eng. J. 2020, 389, 124181.</p>
-      <p>[3] Kaps et al., Edmond (Max Planck Society) 2026, doi 10.17617/3.ANXNFF.</p>
-    </div>
   </section>
 </div>
 
 </main>
 
 <footer>
-  <div>We thank <b>Prof. Rachit Khare</b> and <b>Prof. Rahul Singh</b> for their guidance.</div>
-  <div>Code and full results: <b>github.com/Sumant-varanasi/Statistical-Approach-to-better-Adaptive-Experimental-Design</b></div>
+  <div class="frefs"><b>Data</b> &nbsp;[1] Nguyen et al., ACS Catal. 2020, 10, 921–932. &nbsp;[2] Slotboom et al., Chem. Eng. J. 2020, 389, 124181. &nbsp;[3] Kaps et al., Edmond (Max Planck Society) 2026, doi 10.17617/3.ANXNFF.</div>
+  <div class="fline"><div>We thank <b>Prof. Rachit Khare</b> and <b>Prof. Rahul Singh</b> for their guidance.</div>
+  <div>Code and full results: <b>github.com/Sumant-varanasi/Statistical-Approach-to-better-Adaptive-Experimental-Design</b></div></div>
 </footer>
 
 </div>

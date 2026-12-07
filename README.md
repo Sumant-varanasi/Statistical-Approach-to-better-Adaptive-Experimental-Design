@@ -1276,6 +1276,28 @@ The figures are drawn at the size they are printed (type of 20 to 22 pt). The pi
 page (`poster/fig/ui_advice.png`) is a screenshot of the advice card after a 17-run campaign on the
 virtual reactor.
 
+### 4.6 What a bigger reaction network costs (`scaling_study.py`)
+
+A question from a meeting with Prof. Khare: the twin solves one differential equation per species along the bed, so
+what happens to the computing time and to the noise of the predictions when the network grows, as in a
+carbon-coupling chain (CO2 to C1, C2, C3 ... products)? `python scaling_study.py` builds chains of 1 to 16
+reactions, fits each to 15 noisy runs of the virtual reactor (6 repeats) and predicts 200 unseen settings.
+Results in `analysis_scaling/scaling_summary.json` (placeholder kinetics: the trend is the result).
+
+| reactions | one fit | bed model, 256 settings | miss of the predicted products | readings below GC detection |
+|---|---|---|---|---|
+| 1 | 3.6 s | 0.12 s | 0.2 % | 0 % |
+| 4 | 14 s | 0.28 s | 0.6 % | 21 % |
+| 8 | 53 s | 0.50 s | 0.7 % | 52 % |
+| 16 | 210 s | 1.04 s | 0.6 % | 76 % |
+
+The time of a fit grows with about the square of the number of reactions; the noise of the predictions hardly
+grows, but the later products fall below what the GC can detect, so their steps cannot be learned from the runs.
+Planned next step (not built): a neural network trained on the twin's solutions for one catalyst as a fast
+stand-in for the equations, retrained on a few runs when the material changes and the reactions stay the same.
+`python reactor_ui.py --rig ocm` and `validation/ocm_page_csv.py` run the page on a literature table of
+methane-coupling runs; `presentation/make_ocm_slides.py` builds the three slides about both.
+
 ---
 
 ## 5. How the advisor is built (`smart/`)

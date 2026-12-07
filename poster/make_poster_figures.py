@@ -200,6 +200,43 @@ def ageing(charge="6"):
     save(fig, "ageing.svg")
 
 
+def scaling():
+    """What a longer chain of reactions costs (scaling_study.py): the time of one fit and the miss of the predictions."""
+    with open(os.path.join(ROOT, "analysis_scaling", "scaling_summary.json"), encoding="utf-8") as fh:
+        d = json.load(fh)
+    t = d["table"]
+    n = np.array([r["n"] for r in t])
+    fit, miss = np.array([r["time_fit"] for r in t]), np.array([r["miss_rel_pct"] for r in t])
+    w, h = 232, 84
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=(w * MM, h * MM))
+    ax.plot(n, fit, color=BLUE, lw=5, marker="o", ms=11, mec="white", mew=1.5)
+    ax.set_xscale("log", base=2)
+    ax.set_yscale("log")
+    ax.set_xticks([1, 2, 4, 8, 16])
+    ax.set_xticklabels(["1", "2", "4", "8", "16"])
+    ax.set_yticks([1, 10, 100])
+    ax.set_yticklabels(["1 s", "10 s", "100 s"])
+    ax.set_ylim(1.5, 600)
+    ax.minorticks_off()
+    ax.text(1.15, fit[0] * 0.95, f"{fit[0]:.0f} s", fontsize=T, fontweight="bold", va="top", ha="left")
+    ax.text(15, fit[-1] * 1.35, f"{fit[-1] / 60:.1f} min", fontsize=T, fontweight="bold", va="bottom", ha="right")
+    ax.set_title("time of one fit", loc="left", fontsize=T, color=INK2, pad=10)
+    bx.plot(n, miss, color=ORANGE, lw=5, marker="o", ms=11, mec="white", mew=1.5)
+    bx.set_xscale("log", base=2)
+    bx.set_xticks([1, 2, 4, 8, 16])
+    bx.set_xticklabels(["1", "2", "4", "8", "16"])
+    bx.minorticks_off()
+    bx.set_ylim(0, 1.0)
+    bx.set_yticks([0, 0.5, 1.0])
+    bx.set_yticklabels(["0", "0.5 %", "1 %"])
+    bx.text(1.15, miss[0] - 0.04, f"{miss[0]:.1f} %", fontsize=T, fontweight="bold", va="top", ha="left")
+    bx.text(15, miss[-1] + 0.13, f"{miss[-1]:.1f} %", fontsize=T, fontweight="bold", va="bottom", ha="right")
+    bx.set_title("prediction miss", loc="left", fontsize=T, color=INK2, pad=10)
+    fig.supxlabel("reactions in the network", fontsize=T, color=INK2, x=0.53, y=0.01)
+    fig.subplots_adjust(left=25 / w, right=1 - 5 / w, bottom=25 / h, top=1 - 13 / h, wspace=0.34)
+    save(fig, "scaling.svg")
+
+
 if __name__ == "__main__":
     ocm()
     methanol()
@@ -207,3 +244,4 @@ if __name__ == "__main__":
     virtual()
     heat()
     ageing()
+    scaling()

@@ -70,7 +70,7 @@ def frame(prs, kicker, title, n):
     ln = s.shapes.add_connector(1, Inches(0.4), Inches(7.12), Inches(12.9), Inches(7.12))
     ln.line.color.rgb, ln.line.width = LINE, Pt(0.75)
     text(s, 0.4, 7.15, 10, 0.3, "ACOD310  ·  methane coupling on the web page  ·  data: Mn-Na2WO4/SiO2 runs collected from the literature", size=9, color=INK2)
-    text(s, 12.0, 7.15, 0.9, 0.3, f"{n} / 2", size=9, color=INK2, align=PP_ALIGN.RIGHT)
+    text(s, 12.0, 7.15, 0.9, 0.3, f"{n} / 3", size=9, color=INK2, align=PP_ALIGN.RIGHT)
     return s
 
 
@@ -156,6 +156,31 @@ def main():
           "Honest limits: the runs are from many papers and reactors, the coupling step is fitted loosely "
           "(block 1 has no oxygen), and the score uses a placeholder price. It shows the page working on real "
           "numbers, not a validated optimum."], size=9.5, color=INK2)
+    # ------------------------------------------------------------------ 3. what a bigger network costs
+    s = frame(prs, "ANALYSIS AND NEXT STEPS", "A bigger reaction network: time is the limit, not noise", 3)
+    picture(s, "scaling.png", 0.4, 1.55, w=6.6)
+    text(s, 0.4, 4.15, 6.6, 1.2,
+         ["A chain such as CO2 to C1, C2, C3 ...: every carbon number adds one species and one reaction. Rates fitted to 15 noisy "
+          "runs of the virtual reactor, 200 unseen settings predicted, 6 repeats per size (scaling_study.py). Placeholder kinetics: "
+          "the trend is the result, not the values."], size=11, color=INK2)
+    rows = [("Time", "One fit: 4 s with 1 reaction, 3.5 min with 16 (58 times; it grows with the square of the number of reactions). "
+                     "One solve of the bed for 256 settings: 0.12 s to 1.0 s. Every advice needs several fits and thousands of solves."),
+            ("Noise", "Predictions of the products the GC can see stay within 1 % (0.2 % to 0.6 %). The fitted activation energies drift "
+                      "from 0.1 to 3 kJ/mol off."),
+            ("What is lost", "With 16 reactions, 3 in 4 product readings are below what the GC can detect, so the late steps "
+                             "cannot be learned from the runs.")]
+    y = 1.55
+    for head, body in rows:
+        box(s, 7.3, y, 5.6, 1.12)
+        text(s, 7.45, y + 0.08, 5.3, 1.0, [[(head, True)], body], size=11, space=1)
+        y += 1.2
+    box(s, 0.4, 5.3, 12.5, 1.65, fill=RGBColor(255, 255, 255), line=MAROON)
+    text(s, 0.55, 5.38, 12.2, 1.5,
+         [[("Next step: a neural network in place of the slow equations", True)],
+          "1. For one catalyst, train a network on the twin's own solutions of the bed (settings in, outlet composition out): the surrogate answers at once.",
+          "2. A new material with the same reactions: keep that network, and retrain it on the few runs of the new material, so only the difference is learned.",
+          "3. Test case: CO2 to C1, C2, C3 ... products, where the number of reactions grows with every carbon number. Not built yet: this is the plan."],
+         size=11.5, space=2)
     prs.save(OUT)
     print(OUT)
 
