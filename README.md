@@ -1328,7 +1328,8 @@ are in the same folder (see `final_report/README.md` to rebuild it, or upload th
 
 **The submission package.** [`ACOD310_Final_Submission.zip`](ACOD310_Final_Submission.zip), at the top of this
 repository, is what was handed in with the report: the report, the end-term and mid-term presentations, the poster,
-this repository, `HOW_TO_RUN.md`, and `run_demo.py`, one menu that wraps `showcase.py` (the web page, the real data,
+this repository, a `README.md` that says what to expect from each part and how to run it, and `run_demo.py`, one
+menu that wraps `showcase.py` (the web page, the real data,
 the fit on real data, the live loop, the stored comparison) and adds a page of the virtual-reactor results, the
 report, the slides and this page on GitHub. Unzip it and run `python run_demo.py` (on Windows, double-click
 `run_demo.bat`). This public copy leaves out the two methane-coupling data files and the workbook of the rows
