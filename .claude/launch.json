@@ -4,8 +4,26 @@
     {
       "name": "reactor-ui",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["reactor_ui.py", "--no-browser", "--port", "8765"],
+      "runtimeArgs": [
+        "reactor_ui.py",
+        "--no-browser",
+        "--port",
+        "8765"
+      ],
       "port": 8765
+    },
+    {
+      "name": "reactor-ui-ocm",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "reactor_ui.py",
+        "--rig",
+        "ocm",
+        "--port",
+        "8766",
+        "--no-browser"
+      ],
+      "port": 8766
     }
   ]
 }
