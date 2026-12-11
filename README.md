@@ -3,6 +3,8 @@
 Team: Sumant Varanasi & Parva Chaudhary. Supervisors: Prof. Rachit Khare, Prof. Rahul Singh.
 Project plan: the Google Doc linked in `gDoc-link`. Reactor model: `digital-twin-fixed-bed-reactor.md`
 (Prof. Khare's formulation) and `smart-advisor-model.md` (what the advisor adds).
+**Final report: [`final_report/ACOD310_Final_Report.pdf`](final_report/ACOD310_Final_Report.pdf)** (section 4.7);
+end-term presentation: `presentation/ACOD310_endterm_deck.pptx`; poster: `poster/ACOD310_poster_A0.pdf`.
 
 **What this is.** A digital twin of the Micromeritics gas-phase fixed-bed reactor, and a study of
 how to find its best operating point in as few experiments as possible. It grew in stages:
@@ -36,11 +38,19 @@ with a reaction missing from its model, is at 65 % of the best profit after 10 r
 34 % and earns more in 8 of 10 campaigns (p = 0.014).
 v7 (section 3.8) matches v6 when its reaction network is right; when a reaction is missing from its model it puts it back by run 6 (median) in 10 of 10 campaigns and earns about twice as much as v6 over 25 runs (200 against 102, more in 10 of 10, p = 0.002). A neural network on its own never reaches 90 % of the best profit on the complex reaction.
 
-> **Status (25 November 2026).** v7 is built, reviewed and benchmarked (320 campaigns, section 3.8)
-> and is now the default on the web page and the command line; v6 is one setting away (*Advisor
-> version* on the page, `--advisor v6`) and is tagged `v6`, v5 is tagged `v5`. The mid-term presentation (17 October) is in `presentation/`. The figures and
-> `results/smart_demo_summary.md` still show the v4 benchmark; `python khare_demo.py` rebuilds them
-> from the finished v5 benchmark cache.
+**On real published data** (section 3.18), replayed so that a method may only pick conditions that were really
+measured: the advisor finds **96 %** of the best C₂ yield after 20 runs on methane coupling (10 catalysts × 3
+starts), against 90 % for a rule-of-thumb script (better in 20 of 30 campaigns, p = 0.014), and **97 %** of the
+best methanol yield after 15 runs, against 65 % (better in 10 of 10). With its feedback switched off after the
+first 5 runs the v5 advisor ends at 79 % instead of 94 %: it learns from every result.
+
+> **Status (11 December 2026): semester complete.** The final report is in `final_report/` (section 4.7), the
+> end-term presentation (11 December) and the mid-term one (17 October) are in `presentation/`, and the A0
+> poster is in `poster/`. v7 is built, reviewed and benchmarked (320 campaigns, section 3.8) and is the default
+> on the web page and the command line; v6 is one setting away (*Advisor version* on the page,
+> `--advisor v6`) and is tagged `v6`, v5 is tagged `v5`. The advisor has been checked against three public
+> real data sets (section 3.18). The figures and `results/smart_demo_summary.md` still show the v4 benchmark;
+> `python khare_demo.py` rebuilds them from the finished v5 benchmark cache.
 
 > Every kinetic parameter, price and noise level in this repository is a **placeholder**. The
 > numbers and figures will change once the real kinetics and prices are agreed with Prof. Khare
@@ -1298,6 +1308,28 @@ stand-in for the equations, retrained on a few runs when the material changes an
 `python reactor_ui.py --rig ocm` and `validation/ocm_page_csv.py` run the page on a literature table of
 methane-coupling runs; `presentation/make_ocm_slides.py` builds the three slides about both.
 
+### 4.7 The final report (`final_report/`)
+
+[`final_report/ACOD310_Final_Report.pdf`](final_report/ACOD310_Final_Report.pdf) is the project's final report: four
+pages on the ACL template plus references, with the sections Abstract, Introduction, Related Work, Problem
+Statement, Methodology, Results, Analysis and Discussion, Limitations and Future Work, and Conclusion.
+
+| Part | What it reports | From |
+|---|---|---|
+| Methodology | the twin (mole balances over the catalyst surface, Arrhenius, equilibrium from the heat of reaction) and the advisor's loop: fit the chemistry, check and repair the network, correct the physics with the committee, plan within the step limits | sections 3.2–3.8 |
+| Table 1 | the virtual reactor: runs to 90 % of the best profit and profit earned, v5 / v6 / v7 against the neural network alone, plain BO and the rule of thumb, with and without C + B → E | `analysis_v7/v7_summary.md` |
+| Figure 1 | the replays on real data: best yield found against runs on methane coupling and methanol synthesis, and the model's error on unseen conditions run by run | `validation/results/*/summary.json` |
+| Table 2 | every method on both real data sets after 10, 15 and 20 runs | `validation/results/*/summary.json` |
+| Analysis | what carries the result (the chemistry), learning from feedback, what the correction adds, why a neural network alone fails at this budget, bigger reaction networks | sections 3.7, 3.8, 3.18, 4.6 |
+
+Every number in it comes from a stored result file of this repository. Figure 1 is drawn from the stored
+summaries by `final_report/make_report_figure.py`; the LaTeX source, the bibliography and the ACL style files
+are in the same folder (see `final_report/README.md` to rebuild it, or upload the folder to Overleaf).
+
+The submission package handed in with the report (the report, both presentations, the poster, this
+repository with the downloaded data sets, and a one-menu launcher around `showcase.py`) is not stored here,
+for the same reason as `ACOD310-demo.zip` (section 4.4): two of the data files may not be passed on.
+
 ---
 
 ## 5. How the advisor is built (`smart/`)
@@ -1702,7 +1734,8 @@ profit objective and 20 seeds.
 | `showcase.py`, `make_demo_zip.py` | v7+ | the menu for a meeting (the page, the fit on real data, the live loop against the rule of thumb, the stored results) and the zip that carries it (section 4.4) |
 | `test_smart.py`, `test_reactor_ui.py` | v3–v7 | 132 + 59 checks |
 | `test_discovery.py`, `test_pareto.py` | v7 | 81 + 58 checks |
-| `presentation/` | | mid-term deck (17 October 2026, speaker script in the notes) and `midterm_script.md` with timings and prepared answers |
+| `presentation/` | | end-term deck (11 December 2026), mid-term deck (17 October 2026, speaker script in the notes), `midterm_script.md` with timings and prepared answers, and the slides on a real methane-coupling rig (`make_ocm_slides.py`) |
+| `final_report/` (`ACOD310_Final_Report.pdf`, `ACOD310_final_report.tex`, `custom.bib`, `make_report_figure.py`) | final | the final report, its LaTeX source on the ACL template, and the script that draws its figure (section 4.7) |
 | `digital-twin-fixed-bed-reactor.md`, `smart-advisor-model.md` | docs | the reactor model and what the advisor adds |
 | `figures/` | all | every figure referenced above (committed) |
 | `results/` | all | CSVs, benchmark caches, demo output (git-ignored; regenerated by the scripts) |
@@ -1737,7 +1770,8 @@ the step limits and the flow minimum; since v7 also the formation enthalpies and
 species table in `smart/discovery.py`, and with them the equilibrium constants of every reaction
 the finder proposes. They are plausible numbers, not measured ones.
 
-Where the plan presented at the mid-term (17 October 2026) stands, and what comes next:
+Where the plan presented at the mid-term (17 October 2026) stands at the end of the semester (11 December
+2026), and what comes next (the final report's *Limitations and Future Work*):
 
 1. **Make the numbers real** (open). Public real data has now been used for three checks (section
    3.18: the advisor replayed on a methane-coupling data set, the equilibrium physics on methanol
@@ -1761,7 +1795,8 @@ Where the plan presented at the mid-term (17 October 2026) stands, and what come
 4. **Profit vs selectivity** (done in v7 as an optional panel, section 3.10). Still open: handing
    the chosen point to the planner on the page, so that it heads for that point's settings.
 
-Also open: write up the v7 benchmark (section 3.8) and decide on that evidence whether v7 becomes
-the default; rerun `khare_demo.py` on the finished v5 benchmark to refresh the figures; a heat
+Done since the mid-term: the v7 benchmark is written up (section 3.8 and the final report) and v7 is the
+default. Also open: a neural network trained on the twin's solutions as a fast stand-in for the equations on
+large reaction networks (section 4.6); rerun `khare_demo.py` on the finished v5 benchmark to refresh the figures; a heat
 model so hot spots are predicted, not only flagged; deciding when to regenerate an ageing
 catalyst; more seeds for the comparisons that are not significant at 20.

@@ -1,0 +1,178 @@
+\documentclass[11pt]{article}
+
+% Final (non-anonymous) version of the ACL template.
+\usepackage[final]{acl}
+
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\IfFileExists{inconsolata.sty}{\usepackage{inconsolata}}{}  % as in the template; optional
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{multirow}
+\IfFileExists{xurl.sty}{\usepackage{xurl}}{}  % lets long URLs in the references break
+
+\newcommand{\pct}{\,\%}
+
+\title{A Physics-Informed Advisor for Adaptive Experimental Design \\ on a Catalytic Fixed-Bed Reactor}
+
+\author{Sumant Varanasi \and Parva Chaudhary \\
+  Indian Institute of Technology Delhi Abu Dhabi \\
+  \small{Supervisors: Prof.\ Rachit Khare and Prof.\ Rahul Singh}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Tuning a catalytic fixed-bed reactor costs about a day per run, so an operator can afford 10--25 runs and usually tunes by rules of thumb; black-box Bayesian optimisation (BO) sees one profit number per run and cannot plan when each setting may only move a small step. We present an advisor that joins a digital twin of the reactor with statistical learning: kinetics refitted to every gas-chromatograph (GC) reading, a committee of a Gaussian process and neural networks that corrects what the physics misses, a BIC-gated repair of the reaction network, and a receding-horizon planner under step limits. On a virtual reactor it reaches 90\pct{} of the best profit in a median of 9--10 runs, where a rule of thumb, plain BO and a neural network alone mostly do not within 25; with a reaction missing from its model it restores the reaction by run~6 and doubles the profit earned ($p=0.002$). Replayed on published measurements it finds 96\pct{} and 97\pct{} of the best yield, against 90\pct{} and 65\pct{} for a rule of thumb.
+\end{abstract}
+
+\section{Introduction}
+
+A small catalytic fixed-bed reactor has five settings that can change between runs: pressure, the flows of two feeds and an inert gas, and temperature. The catalyst is loaded once, each run is about a day on stream, and a GC then reports the outlet composition. Finding the most profitable operating point is an adaptive experimental-design problem with a tiny budget, hard limits on how far a setting may move between runs, and an operator who is not a kineticist. Rules of thumb ignore interactions; black-box BO \citep{jones1998,shields2021} learns the profit surface from one number per run and, under step limits, cannot see past the next step. Yet the GC gives far more than one number, and much of the reactor's behaviour is known physics.
+
+Our premise is \emph{the physics steers, the data correct it}. The contributions of this project are:
+\begin{itemize}\itemsep0pt
+\item a digital twin and an advisor (seven versions, v1--v7) that learns the kinetics from every GC reading and plans step-limited paths toward profit;
+\item a committee correction weighted by held-out prediction, and a BIC-gated repair of the reaction network;
+\item paired tests on an imperfect virtual reactor and replays on three public data sets;
+\item an open-source library, command line and local web page that explains each suggestion \citep{repo2026}.
+\end{itemize}
+
+\section{Related Work}
+
+\paragraph{Optimising expensive experiments.} Response surfaces climb step by step \citep{box1951} and remain how chemists tune. A Gaussian process (GP) with Expected Improvement (EI) trades predicted value against uncertainty \citep{jones1998,rasmussen2006}, and BO has beaten expert chemists on reaction optimisation \citep{shields2021,taylor2023}.
+
+\paragraph{What a real plant needs.} Specifications enter BO as a probability of feasibility \citep{gelbart2014}; trust regions keep the search local \citep{eriksson2019}; when moving inputs costs, paths are planned \citep{folch2022}. Grey-box BO treats the objective as a known function of a measured vector \citep{astudillo2019,paulson2022} but learns that vector from scratch.
+
+\paragraph{Physics plus data, and rival models.} Hybrid models put learned terms inside mass balances \citep{psichogios1992,vonstosch2014}. Model-based design of experiments chooses runs that sharpen kinetic parameters or tell rival mechanisms apart \citep{boxhill1967,franceschini2008,waldron2019}, but aims at precise parameters, not profit, and takes the reaction network as given. Committees of models, weighted by held-out prediction, come from query by committee and stacking \citep{seung1992,wolpert1992,yao2018}.
+
+\paragraph{The gap.} We know of no method that combines kinetics learned from every GC reading, step-limited planning toward profit and a self-repairing reaction network, tested on real data against a rule of thumb.
+
+\section{Problem Statement}
+
+A run sets $x=(P,\dot V_A,\dot V_B,\dot V_I,T)$ inside a safety box $\mathcal{X}$, with total feed $\geq 10$ and inert $\geq 2$\,mL/min (the GC's internal standard). Consecutive runs obey step limits $|x_{t+1}-x_t|\le\Delta$ componentwise (defaults 10\,bar, 10\,mL/min, 30\,K). Run $t$ returns the GC mole fractions $y_t=g(x_t;\theta^\ast)+\varepsilon_t$, where $g$ is the true reactor and $\varepsilon_t$ the GC noise. Profit per hour follows from the reading (product value minus feed, inert, by-product and compression costs):
+\begin{multline*}
+\Pi = v_C F_C - c_f(F_{A,0}{+}F_{B,0}) - c_I F_{I,0} \\ - \textstyle\sum_s c_s F_s - c_{p} F_{T,0}\ln P .
+\end{multline*}
+A campaign has $R=25$ runs; the first five are screening runs shared by every method, and from run 6 a method proposes $x_{t+1}$ from the history. We score the true profit of the settings it would recommend after $n$ runs (share of the best possible), the runs needed to reach 90\pct{} of it, and the profit earned over the campaign.
+
+\section{Methodology}
+
+\subsection{Digital twin}
+The bed is integrated over the catalyst surface $S=a_sW$, so learned kinetics carry over between loadings \citep{froment2011}:
+\begin{equation*}
+\frac{dF_i}{dS}=\sum_j \nu_{ij} r_j,\qquad P_i = P\,\frac{F_i}{F_T},
+\end{equation*}
+with $\ln k_j(T)=a_j-b_j(T_{\mathrm{ref}}/T-1)$, $b_j=E_{a,j}/RT_{\mathrm{ref}}$. A reversible step uses $r=k\,(P_AP_B-P_C/K_{\mathrm{eq}})$ with $\ln K_{\mathrm{eq}}=-\Delta H/RT+\Delta S/R$. Two chemistries are studied: \emph{simple} ($A{+}B\to C$, $A\to D$) and \emph{complex} ($A{+}B\rightleftharpoons C$, $C{+}B\to E$, $A\to D$), where only 1--2\pct{} of the box is profitable. The virtual reactor used for testing is imperfect on purpose: adsorption terms the advisor is not told about, 1\pct{} GC noise, optional catalyst ageing.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_real_data.pdf}
+\caption{Replays on published data. Each method starts from the same 5 measured runs and may only run measured conditions. (a) Methane coupling \citep{nguyen2020}, mean of 30 campaigns; ``our advisor'' is v7's committee, ``feedback off'' is v5 (which reaches 94\pct{} with feedback). (b) Methanol synthesis \citep{slotboom2020}, mean of 10 starts, v5 advisor. (c) The v5 model's root-mean-square error of the yield over all conditions it has not been given.}
+\label{fig:real}
+\end{figure*}
+
+\subsection{The advisor's loop}
+After every run the advisor refits everything to the whole run log:
+
+\textbf{1. Fit the chemistry.} Bayesian least squares on every GC mole fraction with a wide prior and Laplace uncertainty. Nested models (plain, product inhibition, its adsorption heat, ageing) are chosen by BIC \citep{schwarz1978}; ageing is tried only after a set point is repeated, as only a repeat separates drift from kinetics.
+
+\textbf{2. Check and repair the network (v7).} If a product seen is made by no reaction, or a species is missed by over twice the GC noise, every single edit (add, remove or replace a reaction from a library enumerated from the atom balance, or change an order) is fitted; a change is kept only if BIC falls by $\geq 10$. A misfit confined to one run flags that reading instead.
+
+\textbf{3. Correct the physics.} The residual $r=y-\hat f_{\mathrm{phys}}(x)$ is predicted by a committee: no correction, a Mat\'ern GP, an ensemble of small networks that also see $\hat f_{\mathrm{phys}}$ (v6), and one that predicts profit from the knobs alone (v7) \citep{lakshminarayanan2017}. Weights maximise the held-out log score $\sum_i\log\sum_k w_kp_k(r_i)$ \citep{yao2018}; the members' disagreement adds to the variance and draws the planner there.
+
+\textbf{4. Plan.} Under the best fit and five posterior draws, shortlisted first steps are rolled forward $H=\min(4,R_{\mathrm{left}})$ runs and scored by $\sum_{h} f(x_h)+(R_{\mathrm{left}}-H)\max(\text{best},\max_h f(x_h))$: a step that opens a better region wins only if enough runs remain to use it.
+
+\subsection{Evaluation protocol}\label{sec:protocol}
+\textbf{Virtual reactor.} Ten seeds $\times$ 25 runs per method; a seed fixes the reactor, noise and screening runs, so methods are paired (Wilcoxon signed-rank test, \citealp{wilcoxon1945}). Baselines, under the same step limits: a scripted rule of thumb (read conversion and selectivity, apply the textbook move), plain BO (GP + EI on profit) and a neural-network ensemble with EI.
+
+\textbf{Published data, replayed.} A method may only run measured conditions: its proposal moves to the nearest unused one and the measured result is handed back. (a) Methane coupling \citep{nguyen2020}: 216 conditions per catalyst, 10 catalysts $\times$ 3 starts, 20 runs, four global reactions. (b) Methanol synthesis \citep{slotboom2020}: 83 runs, 10 low-pressure starts, 15 runs, equilibria from \citet{graaf1986}. (c) A catalyst's activity over 162 days \citep{kaps2026}.
+
+\section{Results}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.3pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{Simple} & \multicolumn{2}{c}{Complex} & \multicolumn{2}{c}{$C{+}B{\to}E$ missing} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+Method & runs & earn. & runs & earn. & runs & earn. \\
+\midrule
+NN alone & -- & $-33$ & -- & $-401$ & -- & $-401$ \\
+Plain BO & -- & $-23$ & -- & $-195$ & -- & $-195$ \\
+Rule of thumb & -- & 182 & -- & $-75$ & -- & $-75$ \\
+v5 (phys.+GP) & 9.5 & 441 & 9.5 & 201 & 18.5 & 20 \\
+v6 (committee) & 10 & 442 & 9 & 203 & 14.5 & 102 \\
+\textbf{v7} (+repair) & 9.5 & 442 & 9.5 & 200 & \textbf{9.5} & \textbf{200} \\
+\bottomrule
+\end{tabular}
+\caption{Virtual reactor, median of 10 paired campaigns of 25 runs. \emph{runs}: runs to 90\pct{} of the best profit (--: not reached in the median campaign). \emph{earn.}: profit earned over the campaign. Placeholder kinetics and prices.}
+\label{tab:virtual}
+\end{table}
+
+\paragraph{Virtual reactor.} With the right chemistry every advisor reaches 90\pct{} of the best profit in 9--10 runs and ends at 100\pct; the rule of thumb ends at 84--87\pct{} and the profit-only methods lower (Table~\ref{tab:virtual}). With $C{+}B\to E$ left out, v7 sees that its network cannot make the $E$ in the GC, adds the reaction (median: after run~6), ends with the true network in 10 of 10 campaigns and earns 200 against 102 for v6 (better in 10 of 10, $p=0.002$). Started from three wrong networks (one order wrong, another pathway, or two reactions and no $E$), repair earns more than the same advisor with its network fixed in 30 of 30 campaigns (+17, +75 and +290; $p=0.002$ each).
+
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & \multicolumn{3}{c}{Methane coupling} & \multicolumn{2}{c}{Methanol} \\
+\cmidrule(lr){2-4}\cmidrule(l){5-6}
+Method & @10 & @20 & ${\geq}95$ & @10 & @15 \\
+\midrule
+\textbf{Advisor v7} & \textbf{87} & \textbf{96} & \textbf{22/30} & -- & -- \\
+Advisor v5 & 83 & 94 & 17/30 & \textbf{90} & \textbf{97} \\
+\quad feedback off & 78 & 79 & 4/30 & 88 & 92 \\
+\quad physics only & 84 & 93 & 15/30 & -- & -- \\
+\quad no reversibility & -- & -- & -- & 83 & 89 \\
+Rule of thumb & 79 & 90 & 9/30 & 42 & 65 \\
+BO, no chemistry & 78 & 88 & 8/30 & 73 & 89 \\
+One factor at a time & 82 & 88 & 2/30 & -- & -- \\
+Random choice & 78 & 87 & 17\% & 71 & 82 \\
+\bottomrule
+\end{tabular}
+\caption{Best yield found after $n$ runs, \% of the best in the table (mean), and campaigns reaching 95\pct{} of it.}
+\label{tab:real}
+\end{table}
+
+\paragraph{Published data.} On methane coupling (Figure~\ref{fig:real}, Table~\ref{tab:real}) v7's committee finds 96\pct{} of the best of 216 conditions after 20 runs, 6.5 points above the rule of thumb (better in 20 of 30 campaigns, worse in 8; $p=0.014$) and above BO without chemistry, one factor at a time and random choice. On methanol it passes 90\pct{} of the best yield at run~9 (median) and ends at 97\pct, against 65\pct{} for the rule of thumb (better in 10 of 10).
+
+\paragraph{The physics checks.} Four global reactions fitted to half of a catalyst's 216 runs explain 42--79\pct{} of the variance of the unseen C$_2$ yield. A methanol model told the published heats and fitted below 225\,$^\circ$C predicts the 59 hotter runs ($R^2$ 0.67 and 0.89); told no heat, the wrong sign or one-way reactions, $R^2<0$. The twin's first ageing law failed: from 30 days it forecast 30\pct{} activity on day 37--38, really reached on day 86--87. With the decay order fitted the forecast is day 87--95, and the twin was changed.
+
+\section{Analysis and Discussion}
+
+\paragraph{What carries the result is the chemistry.} On methane coupling the physics alone scores as well as the full v5 advisor (93.4 vs.\ 93.7\pct); on methanol, an advisor not told the reactions run both ways is no better than BO without chemistry (89\pct{} each). Knowing how rates and equilibria move with temperature lets it extrapolate from five runs and plan ahead.
+
+\paragraph{It learns from feedback, not only the first runs.} Without feedback after run 5 the same advisor ends at 79\pct{}, not 94\pct{} (better with feedback in 24 of 30, $p<0.001$), and its error on unseen conditions falls from 15.7 to 3.4 points as results return (Figure~\ref{fig:real}c). Its map of the table stays rough ($R^2$ 0.33): good to steer by, not to quote.
+
+\paragraph{The correction matters when the model is wrong.} With the right network the committee keeps most weight on ``no correction''. With a reaction missing, v6 without its GP earns 84 less ($p=0.004$), while removing its networks changes nothing measurable: the GP carries the correction. On real data the committee versions are steadier (worst campaign 77\pct{} vs.\ 66\pct{} for v5).
+
+\paragraph{Data alone is not enough at this budget.} A neural-network ensemble choosing runs alone earns less than v6 in all 40 paired campaigns: 25 profit numbers are too few to learn a reactor. On the GC composition of unseen runs a mechanism misses by 0.7--0.9 times the GC noise, a network trained on the same runs by 46--84 times.
+
+\paragraph{Bigger networks cost time, not accuracy.} From 1 to 16 reactions a fit grows from 3.6\,s to 210\,s (about quadratically) while the prediction error stays below 1\pct; but 76\pct{} of the later products' readings fall below GC detection.
+
+\section{Limitations and Future Work}
+
+The twin's kinetics, prices and GC noise are placeholders; no data from our own reactor has been used yet. The real-data tests replay published tables, one study each, with compositions rebuilt from yields: a lookup is not a reactor, and 30 campaigns on similar catalysts is a first check. Only v7's lead over the rule of thumb on methane coupling is significant (v5: +4.2 points, $p=0.11$), and the methanol table is lopsided (65 of 83 runs at 50\,bar). The rule of thumb is our script, not a chemist. Ageing is detected, not compensated (the advisors end near 61\pct{} of the best). The repair keeps harmless extra reactions, is limited to species A--E and four reactions, and uses placeholder thermodynamics; close decisions can differ between machines through rounding.
+
+Next: a GC log, kinetics and prices from the Micromeritics reactor; a neural-network surrogate of the twin for large networks; a blind test against a chemist; and pruning harmless reactions with real thermodynamics.
+
+\section{Conclusion}
+
+Joining a reactor model with statistical learning makes a 25-run budget enough: on a virtual reactor the advisor reaches 90\pct{} of the best profit in 9--10 runs and repairs a missing reaction from the GC readings alone; on published data it finds 96--97\pct{} of the best yield against 65--90\pct{} for a rule of thumb. The physics steers and the data correct it; the next test is our own reactor.
+
+\section*{Acknowledgments}
+We thank Prof.\ Rachit Khare for the reactor formulation and Prof.\ Rahul Singh for supervision. Code and supplementary material: \citet{repo2026}.
+
+\bibliography{custom}
+
+\end{document}
