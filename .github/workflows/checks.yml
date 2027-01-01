@@ -39,3 +39,10 @@ jobs:
           for i in $(seq 1 60); do curl -fs http://localhost:7860/healthz && break; sleep 1; done
           curl -fs http://localhost:7860/ | grep -q "Reactor Advisor"
           curl -fs -H "X-Session: ciVisitor0001" -H "Content-Type: application/json" -d '{"seed":0}' http://localhost:7860/api/example | grep -q '"n": 5'
+      - name: The Hugging Face Space's Dockerfile builds (it clones this branch from GitHub)
+        run: |
+          docker build --build-arg BRANCH="${{ github.head_ref || github.ref_name }}" \
+            -t reactor-advisor-space deploy/huggingface
+          docker run -d -p 7861:7860 --name space reactor-advisor-space
+          for i in $(seq 1 60); do curl -fs http://localhost:7861/healthz && break; sleep 1; done
+          curl -fs http://localhost:7861/ | grep -q 'id="demo"'
