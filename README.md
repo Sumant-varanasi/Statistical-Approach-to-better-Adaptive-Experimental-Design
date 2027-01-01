@@ -1,7 +1,7 @@
 # Reactor Advisor
 
 **An AI that decides which experiment to run next on a chemical reactor, so a lab finds its most profitable
-settings in about 10 runs instead of 25 or more.**
+settings in about 10 runs instead of 20 or more.**
 
 [![Live demo on Hugging Face](https://huggingface.co/datasets/huggingface/badges/resolve/main/open-in-hf-spaces-md.svg)](https://huggingface.co/spaces/Palo83/reactor-advisor)
 [![checks](https://github.com/Sumant-varanasi/Statistical-Approach-to-better-Adaptive-Experimental-Design/actions/workflows/checks.yml/badge.svg)](https://github.com/Sumant-varanasi/Statistical-Approach-to-better-Adaptive-Experimental-Design/actions/workflows/checks.yml)
@@ -45,8 +45,8 @@ reactor and types in what the gas chromatograph (GC) measured. After each readin
 3. **Checks its own chemistry.** If its list of reactions cannot explain the readings within the GC's noise, it
    searches for a better one (adds, removes or changes a reaction), adopts it only on very strong evidence, and says
    in plain words what it changed and why.
-4. **Plans several runs ahead.** It rolls possible futures forward up to four runs under every plausible version of
-   the chemistry, and picks the next run that earns the most on the way, within the rig's step limits, safety
+4. **Plans several runs ahead.** It rolls possible futures forward up to four runs under several plausible versions
+   of the chemistry, and picks the next run that earns the most on the way, within the rig's step limits, safety
    ranges and product specs.
 5. **Explains and knows when to stop.** The page shows the next settings, the expected profit with a range, the
    reason, what it learned, and whether another run is still worth its cost.
@@ -129,7 +129,7 @@ command line: `python reactor_advisor.py --demo`.
 ## Limits
 
 - No real reactor has been run with it yet: results come from the virtual reactor (placeholder kinetics and prices)
-  and from replays of three published data sets.
+  and from checks on three published data sets.
 - It needs a starting list of reactions. It can repair that list, but only within its library of reactions (up to
   four reactions among the species A to E).
 - Catalyst ageing is detected and reported, not compensated.

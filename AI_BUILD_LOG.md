@@ -13,7 +13,7 @@
 
 | Tool | What it did |
 |---|---|
-| **Claude Code** (Anthropic), September to December 2026 | Wrote the code: the digital twin, the Bayesian-optimisation package, the advisor and its models, the test files, the benchmark and analysis scripts, and the web app. Trained the models and ran the studies. Searched for the public data sets used in `validation/`. |
+| **Claude Code** (Anthropic), September to December 2026 | Wrote the code: the digital twin, the Bayesian-optimisation package, the advisor and its models, the test files, the benchmark and analysis scripts, and the web app. Trained the models. Searched for the public data sets used in `validation/`. |
 | **Claude** (Anthropic, in the Claude app), January 2027 | Prepared the repository for the Deriv AI Hackathon: the public-demo mode of the web app, the Docker image and Hugging Face Space, the smoke test and GitHub Actions checks, the new README and this log (details at the end). |
 
 We used no other AI tools.
