@@ -4,7 +4,7 @@
 settings in about 10 runs instead of 25 or more.**
 
 [![Live demo on Hugging Face](https://huggingface.co/datasets/huggingface/badges/resolve/main/open-in-hf-spaces-md.svg)](https://huggingface.co/spaces/Palo83/reactor-advisor)
-[![checks](https://github.com/Sumant-varanasi/statistical-approach-to-better-adaptive-experimental-design/actions/workflows/checks.yml/badge.svg)](https://github.com/Sumant-varanasi/statistical-approach-to-better-adaptive-experimental-design/actions/workflows/checks.yml)
+[![checks](https://github.com/Sumant-varanasi/Statistical-Approach-to-better-Adaptive-Experimental-Design/actions/workflows/checks.yml/badge.svg)](https://github.com/Sumant-varanasi/Statistical-Approach-to-better-Adaptive-Experimental-Design/actions/workflows/checks.yml)
 
 **Try it:** **[palo83-reactor-advisor.hf.space](https://palo83-reactor-advisor.hf.space)**. Press
 **1 · Load runs and get advice**, then **2 · Run 5 days**, and watch the AI steer a virtual reactor toward its best
@@ -89,8 +89,8 @@ is in **[AI_BUILD_LOG.md](AI_BUILD_LOG.md)**.
 ## Run it yourself
 
 ```bash
-git clone https://github.com/Sumant-varanasi/statistical-approach-to-better-adaptive-experimental-design
-cd statistical-approach-to-better-adaptive-experimental-design
+git clone https://github.com/Sumant-varanasi/Statistical-Approach-to-better-Adaptive-Experimental-Design
+cd Statistical-Approach-to-better-Adaptive-Experimental-Design
 pip install -r requirements.txt          # numpy, scipy, scikit-learn, matplotlib (Python 3.10+)
 python reactor_ui.py                     # the web app, opens http://localhost:8765
 ```

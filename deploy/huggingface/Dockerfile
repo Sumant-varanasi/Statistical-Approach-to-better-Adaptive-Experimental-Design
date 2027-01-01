@@ -11,7 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     ACOD_HOSTED=1 \
     PORT=7860
 
-ARG REPO=https://github.com/Sumant-varanasi/statistical-approach-to-better-adaptive-experimental-design.git
+ARG REPO=https://github.com/Sumant-varanasi/Statistical-Approach-to-better-Adaptive-Experimental-Design.git
 ARG BRANCH=main
 
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \

@@ -18,7 +18,7 @@ profitable settings. Here it runs on a virtual reactor whose hidden chemistry it
 **Try it:** press **1 · Load runs and get advice**, then **2 · Run 5 days**.
 
 Code, results and how it was built:
-[github.com/Sumant-varanasi/statistical-approach-to-better-adaptive-experimental-design](https://github.com/Sumant-varanasi/statistical-approach-to-better-adaptive-experimental-design)
+[github.com/Sumant-varanasi/Statistical-Approach-to-better-Adaptive-Experimental-Design](https://github.com/Sumant-varanasi/Statistical-Approach-to-better-Adaptive-Experimental-Design)
 
 Your runs are private to your browser tab and are deleted after an hour without a visit. Simulated reactor,
 placeholder kinetics and prices: do not type in confidential data.
