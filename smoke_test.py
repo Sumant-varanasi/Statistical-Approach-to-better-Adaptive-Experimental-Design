@@ -6,6 +6,7 @@ Starts reactor_ui.py in public-demo mode on a free port, then over HTTP: two vis
 campaign, the 5 screening runs load, the AI gives advice within the step limits, the virtual reactor runs
 it, the log exports, and oversized or malformed requests are refused.  The full checks are the test_*.py
 files (see the README)."""
+import http.client
 import json
 import os
 import socket
@@ -48,6 +49,21 @@ def call(base, path, body=None, sid=None, raw=None, timeout=300):
             return e.code, text
 
 
+def oversized_status(port):
+    """Announce a 2.1 MB body and send none of it: the server must answer 413 from the headers alone (sending the
+    body too would race the server closing the connection)."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    try:
+        conn.putrequest("POST", "/api/settings")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", "2100000")
+        conn.putheader("X-Session", "smokeVisitorB02")
+        conn.endheaders()
+        return conn.getresponse().status
+    finally:
+        conn.close()
+
+
 def main():
     port = free_port()
     base = f"http://127.0.0.1:{port}"
@@ -86,8 +102,7 @@ def main():
         st, csv_text = call(base, f"/api/export/log.csv?sid={a}")
         check("visitor A's log exports as CSV", st == 200 and csv_text.count("\n") == 7)
 
-        st, out = call(base, "/api/settings", raw=b"x" * 2_100_000, sid=b)
-        check("an oversized request is refused", st == 413)
+        check("an oversized request is refused (from its headers, before the body is read)", oversized_status(port) == 413)
         st, out = call(base, "/api/settings", raw=b"[1, 2]", sid=b)
         check("a request that is not a JSON object is refused", st == 400)
         st, out = call(base, "/../reactor_ui.py")
