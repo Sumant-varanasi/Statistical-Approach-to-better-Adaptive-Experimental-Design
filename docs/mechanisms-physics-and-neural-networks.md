@@ -285,7 +285,7 @@ One example, one random seed: read the numbers as sizes, not exact values. The p
 
 - **Data budget.** A campaign has 10–40 runs. One network with 3 hidden layers of 64 has about 9,000 weights; one small network has about 100. With 30 runs the big one can only memorise.
   - In section 6, the big network was the worst learner at every number of runs: 112× the GC noise with 5 runs, still 62× with 30, against 94× and 35× for an ensemble of 8 small networks.
-  - In the reaction-finder comparison (`README.md`), a standalone network missed by 46–84× the GC noise where the mechanism missed by 0.7–0.9×.
+  - In the reaction-finder comparison (`docs/technical-readme.md`), a standalone network missed by 46–84× the GC noise where the mechanism missed by 0.7–0.9×.
 - **Uncertainty comes for free.** Eight small networks on different bootstrap resamples disagree where the data are thin, and that spread is the uncertainty the planner needs. One big network gives one answer with no error bar, so the planner cannot tell a confident prediction from a guess.
 - **The correction is a small, smooth target.** Once the physics carries the chemistry, what is left (the error) is small and simple. A small network is the right size for it. A big one fits the GC noise.
 - **Each member has a job, and the data decide which to believe.** Small specialised members can be weighed against each other by held-out evidence. One big network is all-or-nothing.

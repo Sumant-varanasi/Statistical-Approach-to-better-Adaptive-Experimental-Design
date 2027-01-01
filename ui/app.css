@@ -475,3 +475,12 @@ label.rx-switch input { flex: none; width: auto; margin: 0; }
 .uses .use:hover { color: var(--ink); box-shadow: 0 0 0 1px var(--accent); }
 .uses .use.more { background: transparent; color: var(--accent); }
 svg text.halo { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+
+/* ---------------------------------------------------------------- public demo: the guided tour (reactor_ui.py --hosted) */
+.demo { border-color: var(--accent); box-shadow: var(--shadow), inset 4px 0 0 var(--accent); }
+.demo p { margin: 0; }
+.demo-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; counter-reset: none; }
+.demo-steps li { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.demo-steps li span { flex: 1 1 320px; }
+.demo-steps li.done { border-color: var(--good); box-shadow: inset 3px 0 0 var(--good); }
+.demo-steps li.done b::after { content: " ✓"; color: var(--good); }

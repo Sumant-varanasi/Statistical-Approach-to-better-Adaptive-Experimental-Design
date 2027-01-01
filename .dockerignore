@@ -1,0 +1,19 @@
+# What the web app does not need inside the image
+.git
+.github
+archive
+presentation
+poster
+final_report
+figures
+report
+docs
+analysis_scaling
+validation/data
+results
+showcase_output
+**/__pycache__
+*.zip
+*.bundle
+*.pdf
+*.pptx

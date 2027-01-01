@@ -10,8 +10,20 @@ let setupDirty = false;          // typed in the campaign rail but not applied y
 let renderedSettings = null, renderedSpecies = null;
 
 // ------------------------------------------------------------------ helpers
+// The id of this tab's campaign.  Only the public demo (reactor_ui.py --hosted) uses it, to keep every
+// visitor's runs apart; on your own machine the server ignores it.  Kept for the tab's lifetime, so a reload
+// keeps the campaign; a header rather than a cookie, because the demo may run inside another site's frame.
+const SID = (() => {
+  const fresh = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/[^A-Za-z0-9_-]/g, "");
+  try {
+    let s = sessionStorage.getItem("acod_sid");
+    if (!s || !/^[A-Za-z0-9_-]{8,64}$/.test(s)) { s = fresh(); sessionStorage.setItem("acod_sid", s); }
+    return s;
+  } catch (e) { return fresh(); }
+})();
 async function api(path, body) {
-  const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const headers = { "X-Session": SID };
+  const opts = body === undefined ? { headers } : { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const r = await fetch(path, opts);
   const j = await r.json().catch(() => ({ error: "the server did not answer" }));
   if (!r.ok || j.error) throw new Error(j.error || `request failed (${r.status})`);
@@ -952,11 +964,44 @@ function renderAll() {
   const best = S.best_idx === null ? null : S.runs[S.best_idx].profit;
   $("status").textContent = S.n === 0 ? "no runs yet" : `${S.n} run${S.n > 1 ? "s" : ""} · best ${fmt(best, 1)} / h` + (A ? " · advice ready" : "");
 }
+// ------------------------------------------------------------------ public demo: a guided tour (reactor_ui.py --hosted)
+// Three clicks for a first-time visitor: 5 screening runs on the virtual reactor, the advice, then 5 days on autopilot.
+function demoInit() {
+  const h = S && S.meta && S.meta.hosted;
+  ["dl-log", "dl-next"].forEach((id) => { const a = $(id); if (a) a.href = a.getAttribute("href").split("?")[0] + "?sid=" + encodeURIComponent(SID); });
+  if (!h) return;
+  $("demo").hidden = false;
+  $("demo-keep").textContent = `${h.minutes} minutes`;
+  const foot = document.querySelector(".foot p");
+  if (foot) foot.textContent = "Suggestions only: check every run against your plant's safety limits before running it. Kinetics and prices are placeholders. "
+    + `This is the public demo: the runs you add stay on the demo server for ${h.minutes} minutes without a visit, are seen by no one else, and are then deleted. `
+    + "Do not type in confidential data; to use your own, run it on your own machine (see the README).";
+  const step = (n) => document.querySelectorAll("#demo .demo-steps li").forEach((li, i) => li.classList.toggle("done", i < n));
+  const sync = () => step(S.n >= 10 ? 3 : (S.n >= 5 && A) ? 1 : 0);
+  $("demo-go").addEventListener("click", async () => {
+    try {
+      if (S.n < 3) { busy(true, "Loading the 5 screening runs an operator does first, on the virtual reactor…"); S = await api("/api/example", { seed: +$("s-seed").value || 0 }); A = null; renderAll(); busy(false); }
+      await advise();
+      sync();
+      $("advice").scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (e) { busy(false); setMsg("demo-msg", e.message, "err"); }
+  });
+  $("demo-auto").addEventListener("click", async () => {
+    if (S.n < 3) { setMsg("demo-msg", "Press step 1 first.", "err"); return; }
+    $("advice").scrollIntoView({ behavior: "smooth", block: "start" });
+    await simulateDays(5);
+    sync();
+    setMsg("demo-msg", `${S.n} runs so far. The green row in Your runs is the best so far; "What the model learned" shows the chemistry the AI worked out. Press it again for 5 more days.`, "ok");
+  });
+  $("demo-hide").addEventListener("click", () => { $("demo").hidden = true; });
+  sync();
+}
 (async function init() {
   try {
     S = await api("/api/state");
     if (S.analysis_ready) { try { A = (await api("/api/analysis")).analysis; } catch (e) { A = null; } }
     renderAll();
+    demoInit();
   } catch (e) { $("status").textContent = "cannot reach the server: " + e.message; }
   rxInit();
   finderInit();

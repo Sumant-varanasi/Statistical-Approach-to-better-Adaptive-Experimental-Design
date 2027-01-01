@@ -6,7 +6,7 @@
 <title>Reactor Advisor</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="app.css?v=11a">
+<link rel="stylesheet" href="app.css?v=12">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23c8521f'/%3E%3Cpath d='M10 7h12v4h-2v9a4 4 0 0 1-8 0V11h-2z' fill='white'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -123,6 +123,22 @@
 
 <!-- ================================================================ main -->
 <main class="main">
+
+  <!-- ---------------------------------------------------------- public demo only (reactor_ui.py --hosted) -->
+  <section id="demo" class="card demo" aria-labelledby="demo-h" hidden>
+    <div class="card-head">
+      <h2 id="demo-h">New here? See the AI plan experiments in about a minute</h2>
+      <button type="button" class="btn ghost small" id="demo-hide">Hide</button>
+    </div>
+    <p>Every run of a real catalytic reactor costs a day of reactor time, feed gas and an operator. This AI decides which run to do next: it learns the chemistry from each gas-chromatograph (GC) reading, a Gaussian process and small neural networks correct what the physics misses, it checks its own reaction network, and it plans several runs ahead within the step limits of the rig. Here it works on a <strong>virtual reactor</strong> whose hidden chemistry it is never shown.</p>
+    <ol class="demo-steps">
+      <li><span><b>Start.</b> Load the 5 screening runs an operator does first, and ask the AI what to run next (about 10 s).</span><button type="button" class="btn primary" id="demo-go">1 · Load runs and get advice</button></li>
+      <li><span><b>Autopilot.</b> Let the AI run the reactor for 5 days: it advises, the virtual reactor runs it, and the AI learns from the new reading (about a minute).</span><button type="button" class="btn" id="demo-auto">2 · Run 5 days</button></li>
+      <li><span><b>Look inside.</b> Each run's profit against the best so far is under <a href="#explore">Explore</a>; the reaction rates and activation energies it worked out, next to the virtual reactor's hidden truth, are under <a href="#learned">What the model learned</a>.</span></li>
+    </ol>
+    <p id="demo-msg" class="msg" role="status"></p>
+    <p class="hint">Public demo: your runs are private to this browser tab and are deleted after <span id="demo-keep">an hour</span> without a visit. Simulated reactor with placeholder kinetics and prices. Everything else on the page works too: the reaction builder, your own CSV log, the reaction finder and the mechanism builder.</p>
+  </section>
 
   <ol class="steps" id="steps" aria-label="Steps">
     <li><a href="#reaction"><b>1</b><span>Build the reaction<small id="step-1"></small></span></a></li>
@@ -621,6 +637,6 @@
 <div id="tip" class="tip" role="tooltip" hidden></div>
 <div id="overlay" class="overlay" hidden aria-hidden="true"><div class="spinner" aria-hidden="true"></div><p id="overlay-text">Thinking…</p></div>
 
-<script src="app.js?v=11a"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

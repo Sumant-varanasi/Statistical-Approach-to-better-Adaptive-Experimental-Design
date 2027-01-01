@@ -4,6 +4,7 @@ REACTOR ADVISOR - the web interface.
     python reactor_ui.py                      # opens http://localhost:8765 in your browser
     python reactor_ui.py --port 9000 --no-browser
     python reactor_ui.py --rig ocm            # the ranges of a methane-coupling rig (700-900 C) instead of the twin's
+    python reactor_ui.py --hosted --port 7860 # a public demo: one private campaign per browser tab (see below)
 
 Everything the command-line tool (reactor_advisor.py) does, in a page a chemist can use
 without a terminal: set up the campaign (chemistry, catalyst, step limits, safety ranges,
@@ -18,11 +19,18 @@ run log.
 
 No extra packages: Python's own http.server + the smart/ package.  Runs on your own machine
 and nothing leaves it.  One campaign at a time (the page is the campaign).
+
+Public demo (--hosted, or the environment variable ACOD_HOSTED=1; used by the Dockerfile and the
+Hugging Face Space in deploy/): every browser tab gets a campaign of its own, named by a random id
+the page sends with each request, and dropped after an hour without a request.  It listens on all
+interfaces, caps the size of a request, the number of visitors kept and the number of heavy
+computations at once, and shows a short guided tour at the top of the page.  Locally nothing changes.
 """
 import os
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 import sys
 import io
+import re
 import csv
 import copy
 import json
@@ -32,7 +40,7 @@ import threading
 import warnings
 import webbrowser
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 import numpy as np
 
 warnings.filterwarnings("ignore")
@@ -48,6 +56,9 @@ RIGS = {
                 max_step=[1.0, 20.0, 10.0, 20.0, 50.0], min_total_flow=8.0, wcat=0.05),
 }
 RIG = os.environ.get("ACOD_RIG") or (sys.argv[sys.argv.index("--rig") + 1] if "--rig" in sys.argv[:-1] else None)
+# The public demo (see the module docstring and Session below); main() also sets it from --hosted.
+HOSTED = os.environ.get("ACOD_HOSTED", "").strip().lower() in ("1", "true", "yes", "on")
+SESSION_TTL = 60 * 60                  # public demo: a visitor's campaign is dropped after an hour without a request
 if RIG:
     if RIG not in RIGS:
         raise SystemExit(f"unknown rig '{RIG}'. Known: " + ", ".join(RIGS))
@@ -249,6 +260,7 @@ class Campaign:
                       lumped=(self.custom["lumped"] if self.system == "custom" else []),
                       descriptions={k: v.description for k, v in SYSTEMS.items()}, price_labels=PRICE_LABELS,
                       spec_labels=SPEC_LABELS, hours_per_run=HOURS_PER_RUN,
+                      hosted=(dict(minutes=SESSION_TTL // 60) if HOSTED else None),
                       default_prices={k: {kk: vv for kk, vv in v.prices.items() if kk != "disposal"} for k, v in SYSTEMS.items()}),
             runs=runs, n=len(runs), truth_known=self.truth_known(),
             catalyst=self.catalyst_state(), features=self.features(), heat=self.heat(),
@@ -1904,20 +1916,94 @@ def blocks_library(b=None):
     return finite(Bk.library())
 
 
-CAMP = Campaign()
-FINDER = Finder(CAMP)
-BUILDER = Builder(CAMP)
-ROUTES = {
-    "/api/settings": CAMP.settings, "/api/runs/add": CAMP.add_run, "/api/runs/update": CAMP.update_run,
-    "/api/runs/delete": CAMP.delete_run, "/api/runs/clear": CAMP.clear, "/api/runs/import": CAMP.import_csv,
-    "/api/example": CAMP.example, "/api/analyse": CAMP.analyse, "/api/simulate": CAMP.simulate,
-    "/api/landscape": CAMP.landscape, "/api/tradeoff": CAMP.tradeoff, "/api/tradeoff/aim": CAMP.tradeoff_aim,
-    "/api/finder/start": FINDER.start, "/api/finder/stop": FINDER.stop, "/api/finder/next_run": FINDER.next_run,
-    "/api/mech/check": BUILDER.check, "/api/mech/preview": BUILDER.preview, "/api/mech/start": BUILDER.start,
-    "/api/mech/stop": BUILDER.stop, "/api/mech/analyse": BUILDER.analyse, "/api/mech/next_run": BUILDER.next_run,
-    "/api/blocks/check": blocks_check, "/api/blocks/use": CAMP.use_network,
-    "/api/catalyst": CAMP.catalyst, "/api/check_run": CAMP.check_run,
+class Session:
+    """One visitor's campaign, reaction finder and mechanism builder.  Locally there is one (the page is the
+    campaign); in the public demo (HOSTED) every browser tab gets its own, kept for SESSION_TTL seconds."""
+
+    def __init__(self):
+        self.camp = Campaign()
+        self.finder = Finder(self.camp)
+        self.builder = Builder(self.camp)
+        self.last = time.time()
+
+    def running_jobs(self):
+        return sum(1 for obj in (self.finder, self.builder)
+                   if obj.job is not None and obj.job.get("status") == "running")
+
+    def close(self):
+        """Stop what is still running for a visitor who has gone (their search process is killed)."""
+        for obj in (self.finder, self.builder):
+            try:
+                obj.stop()
+            except Exception:
+                pass
+
+
+DEFAULT = Session()
+CAMP, FINDER, BUILDER = DEFAULT.camp, DEFAULT.finder, DEFAULT.builder
+# Which object of a session answers each request: "camp", "finder", "builder", or None for a plain function.
+ROUTE_NAMES = {
+    "/api/settings": ("camp", "settings"), "/api/runs/add": ("camp", "add_run"), "/api/runs/update": ("camp", "update_run"),
+    "/api/runs/delete": ("camp", "delete_run"), "/api/runs/clear": ("camp", "clear"), "/api/runs/import": ("camp", "import_csv"),
+    "/api/example": ("camp", "example"), "/api/analyse": ("camp", "analyse"), "/api/simulate": ("camp", "simulate"),
+    "/api/landscape": ("camp", "landscape"), "/api/tradeoff": ("camp", "tradeoff"), "/api/tradeoff/aim": ("camp", "tradeoff_aim"),
+    "/api/finder/start": ("finder", "start"), "/api/finder/stop": ("finder", "stop"), "/api/finder/next_run": ("finder", "next_run"),
+    "/api/mech/check": ("builder", "check"), "/api/mech/preview": ("builder", "preview"), "/api/mech/start": ("builder", "start"),
+    "/api/mech/stop": ("builder", "stop"), "/api/mech/analyse": ("builder", "analyse"), "/api/mech/next_run": ("builder", "next_run"),
+    "/api/blocks/check": (None, blocks_check), "/api/blocks/use": ("camp", "use_network"),
+    "/api/catalyst": ("camp", "catalyst"), "/api/check_run": ("camp", "check_run"),
 }
+
+
+def route(sess, path):
+    spec = ROUTE_NAMES.get(path)
+    if spec is None:
+        return None
+    obj, fn = spec
+    return fn if obj is None else getattr(getattr(sess, obj), fn)
+
+
+ROUTES = {p: route(DEFAULT, p) for p in ROUTE_NAMES}      # the single campaign, as before
+
+# ---------------------------------------------------------------------- the public demo (HOSTED)
+MAX_SESSIONS = 30                      # visitors kept at once; the one idle longest goes first
+MAX_JOBS = 2                           # reaction-finder / mechanism-builder searches running at once, all visitors
+MAX_BODY = 2_000_000                   # bytes in one request
+HOSTED_FINDER_SECONDS = 300.0          # longest automatic reaction search in the demo (900 s on your own machine)
+HEAVY_ROUTES = {"/api/analyse", "/api/simulate", "/api/landscape", "/api/tradeoff", "/api/tradeoff/aim",
+                "/api/finder/next_run", "/api/mech/preview", "/api/mech/analyse", "/api/mech/next_run"}
+HEAVY = threading.BoundedSemaphore(2)  # heavy computations at once, all visitors together
+HEAVY_WAIT = 150.0                     # seconds a request waits for a free slot before the page is told to retry
+BUSY_MESSAGE = ("The public demo is busy with other visitors' requests. Try again in a minute, "
+                "or run it on your own machine (see the README).")
+SESSIONS = {}
+SESSIONS_LOCK = threading.Lock()
+SID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def session_for(sid):
+    """The visitor's session.  Without HOSTED, or without a valid id, the single default campaign."""
+    if not HOSTED or not sid or not SID_RE.match(sid):
+        return DEFAULT
+    now = time.time()
+    gone = []
+    with SESSIONS_LOCK:
+        s = SESSIONS.get(sid)
+        if s is None:
+            gone = [SESSIONS.pop(k) for k in [k for k, v in SESSIONS.items() if now - v.last > SESSION_TTL]]
+            while len(SESSIONS) >= MAX_SESSIONS:
+                gone.append(SESSIONS.pop(min(SESSIONS, key=lambda k: SESSIONS[k].last)))
+            s = SESSIONS[sid] = Session()
+        s.last = now
+    for g in gone:
+        g.close()
+    return s
+
+
+def running_jobs():
+    with SESSIONS_LOCK:
+        sessions = list(SESSIONS.values())
+    return sum(s.running_jobs() for s in sessions + [DEFAULT])
 MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
         ".svg": "image/svg+xml", ".png": "image/png"}
 
@@ -1933,10 +2019,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         if download:
             self.send_header("Content-Disposition", f'attachment; filename="{download}"')
         self.end_headers()
         self.wfile.write(body)
+
+    def _session(self, query):
+        """The visitor's session: the id comes in the X-Session header (or ?sid= on a download link)."""
+        sid = self.headers.get("X-Session") or (parse_qs(query).get("sid") or [None])[0]
+        return session_for(sid)
 
     def _json(self, obj, status=200):
         try:
@@ -1946,32 +2038,38 @@ class Handler(BaseHTTPRequestHandler):
         self._send(body, "application/json; charset=utf-8", status)
 
     def do_GET(self):
-        path = urlparse(self.path).path
+        url = urlparse(self.path)
+        path = url.path
         if path in ("/", "/index.html"):
             path = "/index.html"
         try:
+            if path == "/healthz":
+                return self._send("ok", "text/plain")
+            if path.startswith("/api/"):
+                sess = self._session(url.query)
+                camp, finder, builder = sess.camp, sess.finder, sess.builder
             if path == "/api/state":
-                return self._json(CAMP.state())
+                return self._json(camp.state())
             if path == "/api/analysis":
-                if CAMP.analysis is None:
+                if camp.analysis is None:
                     raise ValueError("no advice yet")
-                return self._json(dict(analysis=CAMP.analysis))
+                return self._json(dict(analysis=camp.analysis))
             if path == "/api/export/log.csv":
-                return self._send(CAMP.export_log(), "text/csv", download="reactor_log.csv")
+                return self._send(camp.export_log(), "text/csv", download="reactor_log.csv")
             if path == "/api/export/next_run.csv":
-                return self._send(CAMP.export_next(), "text/csv", download="next_run.csv")
+                return self._send(camp.export_next(), "text/csv", download="next_run.csv")
             if path == "/api/progress":
-                return self._json(dict(progress=CAMP.progress))
+                return self._json(dict(progress=camp.progress))
             if path == "/api/finder/examples":
-                return self._json(FINDER.examples())
+                return self._json(finder.examples())
             if path == "/api/finder/status":
-                return self._json(FINDER.status())
+                return self._json(finder.status())
             if path == "/api/mech/library":
-                return self._json(BUILDER.library())
+                return self._json(builder.library())
             if path == "/api/blocks/library":
                 return self._json(blocks_library())
             if path == "/api/mech/status":
-                return self._json(BUILDER.status())
+                return self._json(builder.status())
             if path.startswith("/examples/mechanisms/"):
                 name = os.path.basename(path)
                 return self._send(BUILDER.example_file(name), "text/csv", download=name)
@@ -1992,17 +2090,33 @@ class Handler(BaseHTTPRequestHandler):
             self._json(dict(error=f"{type(e).__name__}: {e}"), 500)
 
     def do_POST(self):
-        path = urlparse(self.path).path
-        n = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(n) if n else b""
+        url = urlparse(self.path)
+        path = url.path
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._json(dict(error="bad Content-Length"), 400)
+        if HOSTED and n > MAX_BODY:
+            self.close_connection = True
+            return self._json(dict(error=f"the request is too large for the public demo (over {MAX_BODY // 1_000_000} MB)"), 413)
+        raw = self.rfile.read(n) if n > 0 else b""
         try:
             body = json.loads(raw.decode("utf-8")) if raw else {}
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             return self._json(dict(error="bad JSON"), 400)
-        fn = ROUTES.get(path)
+        if not isinstance(body, dict):
+            return self._json(dict(error="bad JSON"), 400)
+        fn = route(self._session(url.query), path)
         if fn is None:
             return self._send("not found", "text/plain", 404)
+        heavy = HOSTED and path in HEAVY_ROUTES
         try:
+            if HOSTED and path in ("/api/finder/start", "/api/mech/start") and running_jobs() >= MAX_JOBS:
+                raise ValueError("The public demo is already running the most searches it can for other visitors. "
+                                 "Try again in a few minutes, or run it on your own machine (see the README).")
+            if heavy and not HEAVY.acquire(timeout=HEAVY_WAIT):
+                heavy = False
+                return self._json(dict(error=BUSY_MESSAGE), 503)
             t0 = time.time()
             out = fn(body)
             if isinstance(out, dict) and "analysis" in out:
@@ -2011,19 +2125,32 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             self._json(dict(error=str(e)), 400)
         except Exception as e:
+            if HOSTED:
+                print(f"error on {path}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
             self._json(dict(error=f"{type(e).__name__}: {e}"), 500)
+        finally:
+            if heavy:
+                HEAVY.release()
 
 
 def main():
+    global HOSTED, FINDER_MAX_SECONDS
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8765))
+    ap.add_argument("--host", default=None, help="default 127.0.0.1 (0.0.0.0 with --hosted)")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--rig", choices=sorted(RIGS), help="use the operating ranges of this real rig instead of the twin's")
+    ap.add_argument("--hosted", action="store_true",
+                    help="public demo: one private campaign per browser tab, limits on heavy work, a guided tour")
     a = ap.parse_args()
-    srv = ThreadingHTTPServer((a.host, a.port), Handler)
-    url = f"http://{a.host}:{a.port}/"
-    print(f"Reactor Advisor is running at {url}   (Ctrl+C to stop)", flush=True)
+    HOSTED = HOSTED or a.hosted
+    host = a.host or ("0.0.0.0" if HOSTED else "127.0.0.1")
+    if HOSTED:
+        FINDER_MAX_SECONDS = min(FINDER_MAX_SECONDS, HOSTED_FINDER_SECONDS)
+        a.no_browser = True
+    srv = ThreadingHTTPServer((host, a.port), Handler)
+    url = f"http://{host}:{a.port}/"
+    print(f"Reactor Advisor is running at {url}" + ("   (public demo mode)" if HOSTED else "") + "   (Ctrl+C to stop)", flush=True)
     if not a.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

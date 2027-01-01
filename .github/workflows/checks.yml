@@ -1,0 +1,41 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: smoke test and quick checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: The web app end to end, in public-demo mode (under a minute)
+        run: python smoke_test.py
+      - name: The digital twin
+        run: python test_reactor_twin.py
+      - name: Building blocks
+        run: python test_blocks.py
+      - name: The web interface's campaign logic (about 5 minutes)
+        run: python test_reactor_ui.py
+
+  docker:
+    name: the demo image builds and serves the page
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t reactor-advisor .
+      - run: |
+          docker run -d -p 7860:7860 --name app reactor-advisor
+          for i in $(seq 1 60); do curl -fs http://localhost:7860/healthz && break; sleep 1; done
+          curl -fs http://localhost:7860/ | grep -q "Reactor Advisor"
+          curl -fs -H "X-Session: ciVisitor0001" -H "Content-Type: application/json" -d '{"seed":0}' http://localhost:7860/api/example | grep -q '"n": 5'
