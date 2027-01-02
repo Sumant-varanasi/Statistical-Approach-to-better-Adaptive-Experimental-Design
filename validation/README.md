@@ -2,7 +2,7 @@
 
 Everything else in this repository is tested on the twin's own virtual reactor. This folder holds
 the checks against measurements other people published. What came out is written up in section
-3.18 of the main [README](../README.md); this page says what is here and how to run it.
+3.18 of the [technical README](../docs/technical-readme.md); this page says what is here and how to run it.
 
 ## The catalogue
 
