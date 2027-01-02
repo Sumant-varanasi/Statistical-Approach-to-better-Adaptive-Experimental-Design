@@ -971,11 +971,21 @@ function demoInit() {
   ["dl-log", "dl-next"].forEach((id) => { const a = $(id); if (a) a.href = a.getAttribute("href").split("?")[0] + "?sid=" + encodeURIComponent(SID); });
   if (!h) return;
   $("demo").hidden = false;
-  $("demo-keep").textContent = `${h.minutes} minutes`;
   const foot = document.querySelector(".foot p");
-  if (foot) foot.textContent = "Suggestions only: check every run against your plant's safety limits before running it. Kinetics and prices are placeholders. "
-    + `This is the public demo: the runs you add stay on the demo server for ${h.minutes} minutes without a visit, are seen by no one else, and are then deleted. `
-    + "Do not type in confidential data; to use your own, run it on your own machine (see the README).";
+  if (h.browser) {            // the browser version (web/): the same Python, running in this browser
+    $("demo-t1").textContent = "under a minute; the first advice takes longest";
+    $("demo-t2").textContent = "about 2 minutes";
+    $("demo-note").textContent = "This demo runs entirely in your browser: nothing you type leaves your computer, and a reload starts afresh. "
+      + "Simulated reactor with placeholder kinetics and prices. It is about three times slower than on a server; everything else on the page works too, "
+      + "with automatic reaction searches limited to two minutes.";
+    if (foot) foot.textContent = "Suggestions only: check every run against your plant's safety limits before running it. Kinetics and prices are placeholders. "
+      + "This demo runs in your browser and sends nothing anywhere. For full speed, run it on your own machine (see the README).";
+  } else {
+    $("demo-keep").textContent = `${h.minutes} minutes`;
+    if (foot) foot.textContent = "Suggestions only: check every run against your plant's safety limits before running it. Kinetics and prices are placeholders. "
+      + `This is the public demo: the runs you add stay on the demo server for ${h.minutes} minutes without a visit, are seen by no one else, and are then deleted. `
+      + "Do not type in confidential data; to use your own, run it on your own machine (see the README).";
+  }
   const step = (n) => document.querySelectorAll("#demo .demo-steps li").forEach((li, i) => li.classList.toggle("done", i < n));
   const sync = () => step(S.n >= 10 ? 3 : (S.n >= 5 && A) ? 1 : 0);
   $("demo-go").addEventListener("click", async () => {
