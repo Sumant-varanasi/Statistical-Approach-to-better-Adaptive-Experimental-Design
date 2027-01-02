@@ -26,6 +26,23 @@ jobs:
         run: python test_blocks.py
       - name: The web interface's campaign logic (about 5 minutes)
         run: python test_reactor_ui.py
+      - name: The browser version's Python side, without a browser
+        run: python test_browser_version.py
+
+  browser:
+    name: the browser version runs in a real browser (Pyodide)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: The list of files the browser loads is up to date
+        run: python web/make_manifest.py --check
+      - name: Load in headless Chromium, take the tour's first step, run the advice, download the log
+        run: python web/e2e_test.py
 
   docker:
     name: the demo image builds and serves the page

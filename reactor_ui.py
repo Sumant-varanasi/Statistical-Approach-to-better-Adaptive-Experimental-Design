@@ -59,6 +59,29 @@ RIG = os.environ.get("ACOD_RIG") or (sys.argv[sys.argv.index("--rig") + 1] if "-
 # The public demo (see the module docstring and Session below); main() also sets it from --hosted.
 HOSTED = os.environ.get("ACOD_HOSTED", "").strip().lower() in ("1", "true", "yes", "on")
 SESSION_TTL = 60 * 60                  # public demo: a visitor's campaign is dropped after an hour without a request
+# The browser version (web/): this same code running inside the visitor's browser (Pyodide), where there
+# are no threads and no processes.  web/worker.js sets these three; on a server they stay as they are.
+BROWSER = False
+PUSH = None                            # PUSH(path, obj): give the page a fresh answer to a path it polls during a long job
+LATER = None                           # LATER(fn, *args): run fn once the page has had its answer (instead of a thread)
+
+
+def push(path, make):
+    """Browser version only: the page polls /api/progress and the job status while a long computation runs, but the
+    browser's single Python thread is busy with that computation, so the new answer is handed over from inside it."""
+    if PUSH is not None:
+        try:
+            PUSH(path, make())
+        except Exception:
+            pass
+
+
+def in_background(fn, *args):
+    """A background job: a thread on a server; in the browser, the same work just after the page has its answer."""
+    if LATER is not None:
+        LATER(fn, *args)
+    else:
+        threading.Thread(target=fn, args=args, daemon=True).start()
 if RIG:
     if RIG not in RIGS:
         raise SystemExit(f"unknown rig '{RIG}'. Known: " + ", ".join(RIGS))
@@ -260,7 +283,7 @@ class Campaign:
                       lumped=(self.custom["lumped"] if self.system == "custom" else []),
                       descriptions={k: v.description for k, v in SYSTEMS.items()}, price_labels=PRICE_LABELS,
                       spec_labels=SPEC_LABELS, hours_per_run=HOURS_PER_RUN,
-                      hosted=(dict(minutes=SESSION_TTL // 60) if HOSTED else None),
+                      hosted=(dict(minutes=SESSION_TTL // 60) if HOSTED else dict(browser=True) if BROWSER else None),
                       default_prices={k: {kk: vv for kk, vv in v.prices.items() if kk != "disposal"} for k, v in SYSTEMS.items()}),
             runs=runs, n=len(runs), truth_known=self.truth_known(),
             catalyst=self.catalyst_state(), features=self.features(), heat=self.heat(),
@@ -535,6 +558,7 @@ class Campaign:
 
         def progress(info):
             self.progress = dict(message=str(info.get("message", "")), elapsed=round(time.time() - t0, 1))
+            push("/api/progress", lambda: dict(progress=self.progress))
 
         self.progress = None
         tos, t_next, restarted = self.tos_rows()
@@ -546,6 +570,7 @@ class Campaign:
                 adv.update(X, gc, prof, wcat_rows=phys6[:, 5], hours=self.hours_rows(), **kw)
         finally:
             self.progress = None
+            push("/api/progress", lambda: dict(progress=None))
         return S, adv, X, prof
 
     def analyse(self, b=None):
@@ -1545,8 +1570,34 @@ class Finder:
                        label=label, n_runs=int(len(data["gc"])), result=None, error=None, cancel=False,
                        repair=start is not None, example=ex["file"] if ex else None)
             self.job = job
-        threading.Thread(target=self._run, args=(job, data, cands, start, ex), daemon=True).start()
+        in_background(self._run_inline if BROWSER else self._run, job, data, cands, start, ex)
         return self.status()
+
+    def _run_inline(self, job, data, cands, start, ex):
+        """The browser version has no processes: the same search as _finder_child, in this thread, with its progress
+        handed to the page as it goes.  Stop cannot interrupt it there (FINDER_MAX_SECONDS is short instead)."""
+        def progress(info):
+            with self.lock:
+                job["log"].append(dict(t=round(float(info.get("elapsed_s", 0.0)), 1), msg=str(info.get("message", ""))))
+                del job["log"][:-300]
+            push("/api/finder/status", self.status)
+
+        def finish(**kw):
+            with self.lock:
+                job.update(finished=time.time(), **kw)
+            push("/api/finder/status", self.status)
+
+        try:
+            if job["mode"] == "rank":
+                res = D.rank_candidates([(name, D.parse_network(text)) for name, text in cands], data, progress=progress)
+            else:
+                res = D.discover(data, start=start, progress=progress, max_seconds=FINDER_MAX_SECONDS)
+            res = json.loads(json.dumps(finite(res)))         # exactly what the child process would have sent
+            finish(status="done", result=self._view(res, data, job["mode"], ex), raw=res, data=data)
+        except ValueError as e:
+            finish(status="error", error=str(e))
+        except Exception as e:
+            finish(status="error", error=f"{type(e).__name__}: {e}")
 
     def _run(self, job, data, cands, start, ex):
         """Runs the search in a separate process (_finder_child), so that it neither slows the
@@ -1844,7 +1895,7 @@ class Builder:
             job = dict(id=self.n, status="running", log=[], started=time.time(), finished=None, label=label,
                        n_runs=int(data["n"]), result=None, error=None, cancel=False, total=len(mechs))
             self.job = job
-        threading.Thread(target=self._run, args=(job, mechs, data), daemon=True).start()
+        in_background(self._run, job, mechs, data)
         return self.status()
 
     def _run(self, job, mechs, data):
@@ -1857,11 +1908,13 @@ class Builder:
                 with self.lock:
                     job["log"].append(dict(t=round(t0 - job["started"], 1), msg=f"fitting '{mm.name}' ({k} of {len(mechs)}, "
                                                                                f"{len(mm.params)} parameters)…"))
+                push("/api/mech/status", self.status)
                 f = M.fit(mm, data, n_starts=2 if not mm.nsf else 1)
                 fits.append(f)
                 with self.lock:
                     job["log"].append(dict(t=round(time.time() - job["started"], 1),
                                            msg=f"'{mm.name}': typical miss {f['x_noise']:.2f} × GC noise ({time.time() - t0:.0f} s)"))
+                push("/api/mech/status", self.status)
             ranked = M.rank_fits(fits)
             res = [self._view(f) for f in ranked]
             with self.lock:
@@ -1874,6 +1927,8 @@ class Builder:
             with self.lock:
                 job.update(status="error", error=f"{type(e).__name__}: {e}" if not isinstance(e, ValueError) else str(e),
                            finished=time.time())
+        finally:
+            push("/api/mech/status", self.status)
 
     @staticmethod
     def _view(f):
@@ -2008,6 +2063,103 @@ MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", 
         ".svg": "image/svg+xml", ".png": "image/png"}
 
 
+JSON = "application/json; charset=utf-8"
+
+
+def json_body(obj):
+    try:
+        return json.dumps(obj, allow_nan=False)
+    except ValueError:                              # a stray NaN somewhere must never take the page down
+        return json.dumps(finite(obj))
+
+
+def respond(method, path, query="", sid=None, raw=b""):
+    """Answer one request from the page: (status, content type, body, file name for a download or None), or None
+    when the path is not one of the page's requests.  The web server (Handler) and the browser version (web/, the
+    same Python running in the visitor's browser) both answer through here; the page's own files (ui/) are served
+    by the web server or the browser version itself.  sid names the visitor's campaign in the public demo (the
+    X-Session header, or ?sid= on a download link)."""
+    sid = sid or (parse_qs(query).get("sid") or [None])[0]
+    try:
+        if method == "GET":
+            return _respond_get(path, sid)
+        return _respond_post(path, sid, raw)
+    except ValueError as e:
+        return 400, JSON, json_body(dict(error=str(e))), None
+    except Exception as e:                          # keep the page alive whatever happens
+        if HOSTED:
+            print(f"error on {path}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+        return 500, JSON, json_body(dict(error=f"{type(e).__name__}: {e}")), None
+
+
+def _respond_get(path, sid):
+    def ok(obj):
+        return 200, JSON, json_body(obj), None
+
+    if path.startswith("/examples/mechanisms/"):
+        name = os.path.basename(path)
+        return 200, "text/csv", BUILDER.example_file(name), name
+    if path.startswith("/examples/discovery/"):
+        name = os.path.basename(path)
+        return 200, "text/csv" if name.endswith(".csv") else "text/plain; charset=utf-8", FINDER.example_file(name), name
+    if not path.startswith("/api/"):
+        return None
+    sess = session_for(sid)
+    camp, finder, builder = sess.camp, sess.finder, sess.builder
+    if path == "/api/state":
+        return ok(camp.state())
+    if path == "/api/analysis":
+        if camp.analysis is None:
+            raise ValueError("no advice yet")
+        return ok(dict(analysis=camp.analysis))
+    if path == "/api/export/log.csv":
+        return 200, "text/csv", camp.export_log(), "reactor_log.csv"
+    if path == "/api/export/next_run.csv":
+        return 200, "text/csv", camp.export_next(), "next_run.csv"
+    if path == "/api/progress":
+        return ok(dict(progress=camp.progress))
+    if path == "/api/finder/examples":
+        return ok(finder.examples())
+    if path == "/api/finder/status":
+        return ok(finder.status())
+    if path == "/api/mech/library":
+        return ok(builder.library())
+    if path == "/api/blocks/library":
+        return ok(blocks_library())
+    if path == "/api/mech/status":
+        return ok(builder.status())
+    return None
+
+
+def _respond_post(path, sid, raw):
+    if HOSTED and len(raw) > MAX_BODY:
+        return 413, JSON, json_body(dict(error=f"the request is too large for the public demo (over {MAX_BODY // 1_000_000} MB)")), None
+    try:
+        body = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw) if raw else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return 400, JSON, json_body(dict(error="bad JSON")), None
+    if not isinstance(body, dict):
+        return 400, JSON, json_body(dict(error="bad JSON")), None
+    fn = route(session_for(sid), path)
+    if fn is None:
+        return None
+    if HOSTED and path in ("/api/finder/start", "/api/mech/start") and running_jobs() >= MAX_JOBS:
+        raise ValueError("The public demo is already running the most searches it can for other visitors. "
+                         "Try again in a few minutes, or run it on your own machine (see the README).")
+    heavy = HOSTED and path in HEAVY_ROUTES
+    if heavy and not HEAVY.acquire(timeout=HEAVY_WAIT):
+        return 503, JSON, json_body(dict(error=BUSY_MESSAGE)), None
+    try:
+        t0 = time.time()
+        out = fn(body)
+        if isinstance(out, dict) and "analysis" in out:
+            out["analysis"]["seconds"] = round(time.time() - t0, 1)
+        return 200, JSON, json_body(out), None
+    finally:
+        if heavy:
+            HEAVY.release()
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -2025,112 +2177,38 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _session(self, query):
-        """The visitor's session: the id comes in the X-Session header (or ?sid= on a download link)."""
-        sid = self.headers.get("X-Session") or (parse_qs(query).get("sid") or [None])[0]
-        return session_for(sid)
-
-    def _json(self, obj, status=200):
-        try:
-            body = json.dumps(obj, allow_nan=False)
-        except ValueError:                          # a stray NaN somewhere must never take the page down
-            body = json.dumps(finite(obj))
-        self._send(body, "application/json; charset=utf-8", status)
+    def _reply(self, reply):
+        if reply is None:
+            return self._send("not found", "text/plain", 404)
+        status, ctype, body, download = reply
+        self._send(body, ctype, status, download=download)
 
     def do_GET(self):
         url = urlparse(self.path)
         path = url.path
-        if path in ("/", "/index.html"):
-            path = "/index.html"
-        try:
-            if path == "/healthz":
-                return self._send("ok", "text/plain")
-            if path.startswith("/api/"):
-                sess = self._session(url.query)
-                camp, finder, builder = sess.camp, sess.finder, sess.builder
-            if path == "/api/state":
-                return self._json(camp.state())
-            if path == "/api/analysis":
-                if camp.analysis is None:
-                    raise ValueError("no advice yet")
-                return self._json(dict(analysis=camp.analysis))
-            if path == "/api/export/log.csv":
-                return self._send(camp.export_log(), "text/csv", download="reactor_log.csv")
-            if path == "/api/export/next_run.csv":
-                return self._send(camp.export_next(), "text/csv", download="next_run.csv")
-            if path == "/api/progress":
-                return self._json(dict(progress=camp.progress))
-            if path == "/api/finder/examples":
-                return self._json(finder.examples())
-            if path == "/api/finder/status":
-                return self._json(finder.status())
-            if path == "/api/mech/library":
-                return self._json(builder.library())
-            if path == "/api/blocks/library":
-                return self._json(blocks_library())
-            if path == "/api/mech/status":
-                return self._json(builder.status())
-            if path.startswith("/examples/mechanisms/"):
-                name = os.path.basename(path)
-                return self._send(BUILDER.example_file(name), "text/csv", download=name)
-            if path.startswith("/examples/discovery/"):
-                name = os.path.basename(path)
-                ctype = "text/csv" if name.endswith(".csv") else "text/plain; charset=utf-8"
-                return self._send(FINDER.example_file(name), ctype, download=name)
-            name = os.path.basename(path)
-            fp = os.path.join(UI_DIR, name)
-            ext = os.path.splitext(name)[1]
-            if ext in MIME and os.path.isfile(fp):
-                with open(fp, "rb") as fh:
-                    return self._send(fh.read(), MIME[ext])
-            self._send("not found", "text/plain", 404)
-        except ValueError as e:
-            self._json(dict(error=str(e)), 400)
-        except Exception as e:                      # keep the page alive whatever happens
-            self._json(dict(error=f"{type(e).__name__}: {e}"), 500)
+        if path == "/healthz":
+            return self._send("ok", "text/plain")
+        if path.startswith(("/api/", "/examples/")):
+            return self._reply(respond("GET", path, url.query, self.headers.get("X-Session")))
+        name = os.path.basename("/index.html" if path in ("/", "/index.html") else path)   # the page's own files
+        fp = os.path.join(UI_DIR, name)
+        ext = os.path.splitext(name)[1]
+        if ext in MIME and os.path.isfile(fp):
+            with open(fp, "rb") as fh:
+                return self._send(fh.read(), MIME[ext])
+        self._send("not found", "text/plain", 404)
 
     def do_POST(self):
         url = urlparse(self.path)
-        path = url.path
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
-            return self._json(dict(error="bad Content-Length"), 400)
-        if HOSTED and n > MAX_BODY:
+            return self._send(json_body(dict(error="bad Content-Length")), JSON, 400)
+        if HOSTED and n > MAX_BODY:                 # refused from the headers, before the body is read
             self.close_connection = True
-            return self._json(dict(error=f"the request is too large for the public demo (over {MAX_BODY // 1_000_000} MB)"), 413)
+            return self._send(json_body(dict(error=f"the request is too large for the public demo (over {MAX_BODY // 1_000_000} MB)")), JSON, 413)
         raw = self.rfile.read(n) if n > 0 else b""
-        try:
-            body = json.loads(raw.decode("utf-8")) if raw else {}
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            return self._json(dict(error="bad JSON"), 400)
-        if not isinstance(body, dict):
-            return self._json(dict(error="bad JSON"), 400)
-        fn = route(self._session(url.query), path)
-        if fn is None:
-            return self._send("not found", "text/plain", 404)
-        heavy = HOSTED and path in HEAVY_ROUTES
-        try:
-            if HOSTED and path in ("/api/finder/start", "/api/mech/start") and running_jobs() >= MAX_JOBS:
-                raise ValueError("The public demo is already running the most searches it can for other visitors. "
-                                 "Try again in a few minutes, or run it on your own machine (see the README).")
-            if heavy and not HEAVY.acquire(timeout=HEAVY_WAIT):
-                heavy = False
-                return self._json(dict(error=BUSY_MESSAGE), 503)
-            t0 = time.time()
-            out = fn(body)
-            if isinstance(out, dict) and "analysis" in out:
-                out["analysis"]["seconds"] = round(time.time() - t0, 1)
-            self._json(out)
-        except ValueError as e:
-            self._json(dict(error=str(e)), 400)
-        except Exception as e:
-            if HOSTED:
-                print(f"error on {path}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
-            self._json(dict(error=f"{type(e).__name__}: {e}"), 500)
-        finally:
-            if heavy:
-                HEAVY.release()
+        self._reply(respond("POST", url.path, url.query, self.headers.get("X-Session"), raw))
 
 
 def main():
